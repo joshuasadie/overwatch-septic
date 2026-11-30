@@ -108,7 +108,7 @@
     var mini = function (list) { return list.map(function (i) { return '<div class="cv-li" data-goitem="' + i.id + '"><span class="cno">' + E(i.no) + '</span><span>' + (i.kind === 'part' && i.qty > 1 ? i.qty + ' × ' : '') + E(i.title) + '</span><span class="' + (i.open ? 'warn' : 'good') + '" style="font-weight:600">' + E(i.status) + '</span></div>'; }).join('') || '<div class="cv-li mute" style="grid-template-columns:1fr">None</div>'; };
     v.innerHTML = '<section class="card cv">' +
       '<div class="cv-top"><div class="row" style="gap:10px;align-items:flex-start"><div class="cv-ico">OW</div><div><small class="mute">Case</small><h2 style="margin:0">' + E(k.title) + '</h2></div></div>' +
-      '<div class="cv-acts"><button data-cv="edit">Edit</button>' + (closed(k.status) ? '<button data-cv="reopen">Reopen</button>' : '<button data-cv="close">Close Case</button>') + '<button data-cv="email">Email Owner</button><button data-cv="x" aria-label="Close this case view">×</button></div></div>' +
+      '<div class="cv-acts">' + (closed(k.status) ? '' : '<button data-cv="timer">Start timer</button>') + '<button data-cv="edit">Edit</button>' + (closed(k.status) ? '<button data-cv="reopen">Reopen</button>' : '<button data-cv="close">Close Case</button>') + '<button data-cv="email">Email Owner</button><button data-cv="x" aria-label="Close this case view">×</button></div></div>' +
       '<div class="cv-hl"><div><small>Case Number</small><b class="cno" style="font-size:15px">' + E(k.no) + '</b></div><div><small>Account</small><b>' + E(k.customer_name) + '</b></div>' + (k.contact ? '<div><small>Contact</small><b>' + E(k.contact) + '</b>' + (k.person && (k.person.phone || k.person.email) ? '<small style="font-size:12.5px">' + E([k.person.phone, k.person.email].filter(Boolean).join(' · ')) + '</small>' : '') + '</div>' : '') +
       '<div><small>System</small><b>' + E(cu.sys_type ? 'Type ' + cu.sys_type : '—') + '</b></div>' + (cu.permit ? '<div><small>Permit</small><b>' + E(cu.permit) + '</b></div>' : '') + '<div><small>Case Owner</small><b>' + E(me()) + '</b></div></div>' +
       (flags.length ? '<div class="cv-flags">' + flags.map(function (f) { return '<div><span class="cv-dot ' + f[0] + '">' + (f[0] === 'good' && f[1] === '!' ? 'i' : f[1]) + '</span>' + E(f[2]) + '</div>'; }).join('') + '</div>' : '') + '</section>' +
@@ -240,6 +240,7 @@
     var a = t.closest('[data-cv]'); if (!a || !C.cur) return;
     var act = a.getAttribute('data-cv');
     if (act === 'x') { C.cur = null; $('caseView').innerHTML = ''; return; }
+    if (act === 'timer') return void OWT.start({ customer_id: C.cur.customer_id, customer_name: C.cur.customer_name, case_id: C.cur.id, case_no: C.cur.no, label: C.cur.title });
     if (act === 'edit') { C.tab = 'details'; return void draw(); }
     if (act === 'close') return void setStatus('Done');
     if (act === 'reopen') return void setStatus('Open');

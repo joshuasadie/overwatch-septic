@@ -3,6 +3,7 @@ import { schemaProblems, reply, clean, id, EMAIL, siteOrigin, sendMail, readJson
 import { createInvoice, markPaid, releaseInvoice, releaseReport, sendCountyReport, sendNotice, noticeDrafts, toCents, etDate, daysBetween, reviewReports } from './billing.js';
 import { operatorOf, systemInfo, createInspection, saveSystem, attachInspections, uploadPhoto, servePhoto, deleteInspectionFiles } from './inspection.js';
 import { createContract, previewContract, resendContract, voidContract, countersign, publicView, signedSendInfo, sendSigned } from './contracts.js';
+import { listTime, saveTime, deleteTime, billTime, getRates, setRates } from './time.js';
 import { listViewers, saveViewer, deleteViewer, viewerLog } from './viewers.js';
 import { listBills, getBill, saveBill, sendBill, voidBill, invNo } from './bills.js';
 import { listEstimates, getEstimate, saveEstimate, sendEstimate, voidEstimate, invoiceEstimate, estimateDefaults } from './estimates.js';
@@ -31,7 +32,7 @@ async function invoiceRows(env, where, bind) {
   return rows.map(i => ({ id: i.id, customer_id: i.customer_id, customer_name: i.customer_name, county: i.customer_county, kind: i.kind, ref_id: i.ref_id, visit_date: i.visit_date || '', est_no: i.est_num ? 'EST-' + String(i.est_num).padStart(5, '0') : '', inv_no: i.inv_num ? invNo(i.inv_num) : '', job: i.job || '', due_date: i.due_date || '', amount_cents: i.amount_cents, status: i.status, flag: i.flag, paused: !!i.paused, created_date: i.created_date, age: daysBetween(i.created_date, today), release_date: i.release_date, released: !!i.released_at, notice_state: i.notice_state, term_date: i.term_date, tracking: i.tracking, note: i.note, reminders: i.reminders }));
 }
 
-export const CONTACT_KINDS = ['Installer', 'Engineer', 'County', 'Realtor', 'Builder', 'Inspector', 'Referral', 'Lead', 'Customer', 'Other'];
+export const CONTACT_KINDS = ['Helper', 'Installer', 'Engineer', 'County', 'Realtor', 'Builder', 'Inspector', 'Referral', 'Lead', 'Customer', 'Other'];
 function cleanContact(b) {
   const c = { name: clean(b.name, 100), company: clean(b.company, 120), kind: CONTACT_KINDS.includes(b.kind) ? b.kind : 'Other', county: clean(b.county, 40), phone: clean(b.phone, 40), email: clean(b.email, 254), next_step: clean(b.next_step, 200), next_date: /^\d{4}-\d{2}-\d{2}$/.test(b.next_date || '') ? b.next_date : '', notes: clean(b.notes, 2000), customer_id: clean(b.customer_id, 40) };
   if (!c.name) return { error: 'Enter a name.' };
@@ -303,6 +304,13 @@ export async function adminApi(request, env, path) {
   if (m && method === 'POST') { const j = await readJson(request, 16384); if (j.res) return j.res; return out(await (m[1] ? deleteViewer : saveViewer)(env, email, j.body)); }
   if (path === '/admin/api/counties' && method === 'GET') return reply({ ok: true, counties: (await env.DB.prepare('SELECT name, email FROM counties ORDER BY name').all()).results });
   // ---- contacts: installers, county staff, referrals and leads
+  // ---- time tracking
+  if (path === '/admin/api/time' && method === 'GET') { const sp = new URL(request.url).searchParams, r = await listTime(env, sp.get('from'), sp.get('to')); return reply(r, r.error ? 400 : 200); }
+  if (path === '/admin/api/time' && method === 'POST') { const j = await readJson(request); if (j.error) return reply({ ok: false, error: j.error }, j.status); const r = await saveTime(env, email, j.body); return reply(r.error ? { ok: false, error: r.error } : r, r.error ? (r.status || 400) : 200); }
+  if (path === '/admin/api/time-delete' && method === 'POST') { const j = await readJson(request); if (j.error) return reply({ ok: false, error: j.error }, j.status); const r = await deleteTime(env, email, j.body); return reply(r.error ? { ok: false, error: r.error } : r, r.error ? (r.status || 400) : 200); }
+  if (path === '/admin/api/time-bill' && method === 'POST') { const j = await readJson(request); if (j.error) return reply({ ok: false, error: j.error }, j.status); const r = await billTime(env, email, j.body); return reply(r.error ? { ok: false, error: r.error } : r, r.error ? (r.status || 400) : 200); }
+  if (path === '/admin/api/rates' && method === 'GET') return reply({ ok: true, rates: await getRates(env) });
+  if (path === '/admin/api/rates' && method === 'POST') { const j = await readJson(request); if (j.error) return reply({ ok: false, error: j.error }, j.status); const r = await setRates(env, email, j.body); return reply(r.error ? { ok: false, error: r.error } : r, r.error ? 400 : 200); }
   if (path === '/admin/api/contacts' && method === 'GET') {
     const list = (await env.DB.prepare("SELECT c.*, COALESCE(x.repair_prefs, '') AS repair_prefs, COALESCE(a.address, '') AS address FROM contacts c LEFT JOIN contact_extra x ON x.contact_id = c.id LEFT JOIN contact_addr a ON a.contact_id = c.id ORDER BY CASE WHEN c.next_date = '' THEN 1 ELSE 0 END, c.next_date, c.name").all()).results;
     const built = new Map();
