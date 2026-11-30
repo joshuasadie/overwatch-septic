@@ -50,6 +50,10 @@
     });
   };
 
+  // time: one entry saved (made or changed), or one deleted. The phone's id makes a resend harmless.
+  handlers.time = function (x) { return send('/admin/api/time', x.entry); };
+  handlers['time-del'] = function (x) { return send('/admin/api/time-delete', { id: x.del }); };
+
   // send one entry, read fresh (the other sender may have sent it meanwhile).
   // resolves 'sent', 'offline', 'signin', 'server' or 'error'
   function runOne(id) {
