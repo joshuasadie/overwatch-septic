@@ -104,6 +104,8 @@ export async function createInspection(env, who, c, b) {
   if (cid) tx.unshift(env.DB.prepare('INSERT INTO client_saves (client_id, report_id, created_at) VALUES (?, ?, ?)').bind(cid, rid, now));
   try { await env.DB.batch(tx); }
   catch (e) { had = await done(); if (had) return { ok: true, id: had.report_id, again: true }; throw e; }
+  // an inspection saved on a scheduled visit's day completes that visit
+  try { await (await import('./visits.js')).visitDone(env, c.id, date); } catch (e) {}
   return { ok: true, id: rid };
 }
 

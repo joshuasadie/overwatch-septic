@@ -310,5 +310,7 @@ export async function runDaily(env, now = new Date()) {
     if (!(await env.DB.prepare('SELECT 1 AS x FROM report_owner_sent WHERE report_id = ?').bind(r.id).first()) && await sendOwnerReport(env, r.id, c, inv ? payLink(env, inv) : `${siteOrigin(env)}/login/`)) went.push('the owner (marked "payment still due")');
     if (went.length) { acted++; await alertOwner(env, 'Report sent before payment', `${c.name}'s report from ${r.visit_date} went to ${went.join(' and ')} today, because the rules require it within 30 days of the inspection. The invoice is still unpaid; the portal copy unlocks when it is paid.`); }
   }
+  // scheduled visits: the emails before each visit (visits.js)
+  try { acted += await (await import('./visits.js')).runVisits(env, now); } catch (e) { console.error('visits', e); }
   return acted;
 }

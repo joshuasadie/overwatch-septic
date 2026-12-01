@@ -161,7 +161,7 @@
   function renderDetail() {
     var d = S.d, c = d.customer, open = d.contracts.filter(function (x) { return x.status === 'sent' || x.status === 'owner_signed'; }).length;
     var h = '<div class="grid2"><section class="card"><h2>' + E(c.name) + (c.test ? ' <span class="pill mute">Test</span>' : '') + '</h2><p class="mute" style="margin:0 0 10px">' + [c.email, c.phone, c.county && c.county + ' County', c.permit && 'Permit ' + c.permit].filter(Boolean).map(E).join(' &middot; ') + '<br>' + E(c.address) + '</p>' + (c.notes ? '<p class="mute" style="font-size:14px">' + E(c.notes) + '</p>' : '') + installerBox(d.installer) +
-      '<div class="row"><button class="b" id="bSend"' + (open ? ' title="An agreement is already open"' : '') + '>Send contract</button><button class="b" id="bInsp">New inspection</button><button class="b alt" id="bTime">Start timer</button><button class="b alt" id="bSetup">System setup</button><button class="b alt" id="bRep">Upload a report PDF</button><button class="b alt" id="bEdit">Edit</button></div>' +
+      '<div class="row"><button class="b" id="bSend"' + (open ? ' title="An agreement is already open"' : '') + '>Send contract</button><button class="b" id="bInsp">New inspection</button><button class="b alt" id="bTime">Start timer</button><button class="b alt" id="bVisit">Schedule visit</button><button class="b alt" id="bSetup">System setup</button><button class="b alt" id="bRep">Upload a report PDF</button><button class="b alt" id="bEdit">Edit</button></div><div id="visitsBox"></div>' +
       '<h3 style="margin:16px 0 4px">Contracts</h3><ul class="list">' + (d.contracts.map(function (x) {
         var btns = '<button class="b alt" data-act="view" data-id="' + x.id + '">View</button>';
         if (x.status === 'sent') btns += '<button class="b alt" data-act="resend" data-id="' + x.id + '">Resend link</button>';
@@ -177,7 +177,7 @@
       '<div id="caseView"></div><div id="estView"></div>' +
       '<section class="card"><h2>' + E(c.name) + ': readings over time</h2><div class="charts">' + OW.charts(d.reports) + '</div></section>' +
       '<div class="row"><button class="b danger" id="bDel">Delete customer</button></div><div id="delBox"></div>';
-    $('detail').innerHTML = h;
+    $('detail').innerHTML = h; if (window.OWV) OWV.load(c);
     if (OWA.afterDetail) OWA.afterDetail();
   }
 
@@ -373,6 +373,7 @@
     if (t.id === 'bSend') return void contractForm();
     if (t.id === 'bRep') return void reportForm();
     if (t.id === 'bInsp') return void OWA.inspect();
+    if (t.id === 'bVisit') return void OWV.form();
     if (t.id === 'bTime') return void OWT.start({ customer_id: S.d.customer.id, customer_name: S.d.customer.name });
     if (t.id === 'bSetup') return void OWA.setup();
     if (t.id === 'bDel') {

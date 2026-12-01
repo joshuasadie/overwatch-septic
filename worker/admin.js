@@ -3,6 +3,7 @@ import { schemaProblems, reply, clean, id, EMAIL, siteOrigin, sendMail, readJson
 import { createInvoice, markPaid, releaseInvoice, releaseReport, sendCountyReport, sendNotice, noticeDrafts, toCents, etDate, daysBetween, reviewReports } from './billing.js';
 import { operatorOf, systemInfo, createInspection, saveSystem, attachInspections, uploadPhoto, servePhoto, deleteInspectionFiles } from './inspection.js';
 import { createContract, previewContract, resendContract, voidContract, countersign, publicView, signedSendInfo, sendSigned } from './contracts.js';
+import { listVisits, scheduleVisit, changeVisit, cancelVisit } from './visits.js';
 import { listTime, saveTime, deleteTime, billTime, getRates, setRates } from './time.js';
 import { listViewers, saveViewer, deleteViewer, viewerLog } from './viewers.js';
 import { listBills, getBill, saveBill, sendBill, voidBill, invNo } from './bills.js';
@@ -304,6 +305,12 @@ export async function adminApi(request, env, path) {
   if (m && method === 'POST') { const j = await readJson(request, 16384); if (j.res) return j.res; return out(await (m[1] ? deleteViewer : saveViewer)(env, email, j.body)); }
   if (path === '/admin/api/counties' && method === 'GET') return reply({ ok: true, counties: (await env.DB.prepare('SELECT name, email FROM counties ORDER BY name').all()).results });
   // ---- contacts: installers, county staff, referrals and leads
+  // ---- scheduled visits
+  if (path === '/admin/api/visits' && method === 'GET') { const cid = new URL(request.url).searchParams.get('customer_id') || ''; return reply({ ok: true, visits: await listVisits(env, cid) }); }
+  for (const [p, fn] of [['/admin/api/visit', scheduleVisit], ['/admin/api/visit-change', changeVisit], ['/admin/api/visit-cancel', cancelVisit]]) if (path === p && method === 'POST') {
+    const j = await readJson(request); if (j.error) return reply({ ok: false, error: j.error }, j.status);
+    const r = await fn(env, email, j.body); return reply(r.error ? { ok: false, error: r.error } : r, r.error ? (r.status || 400) : 200);
+  }
   // ---- time tracking
   if (path === '/admin/api/time' && method === 'GET') { const sp = new URL(request.url).searchParams, r = await listTime(env, sp.get('from'), sp.get('to')); return reply(r, r.error ? 400 : 200); }
   if (path === '/admin/api/time' && method === 'POST') { const j = await readJson(request); if (j.error) return reply({ ok: false, error: j.error }, j.status); const r = await saveTime(env, email, j.body); return reply(r.error ? { ok: false, error: r.error } : r, r.error ? (r.status || 400) : 200); }
