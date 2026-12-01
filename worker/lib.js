@@ -93,6 +93,9 @@ export const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS time_entries (id TEXT PRIMARY KEY, who TEXT NOT NULL DEFAULT 'me', customer_id TEXT NOT NULL DEFAULT '', case_id TEXT NOT NULL DEFAULT '', day TEXT NOT NULL, start TEXT NOT NULL DEFAULT '', \"end\" TEXT NOT NULL DEFAULT '', minutes INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', billable INTEGER NOT NULL DEFAULT 1, invoice_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
   "CREATE INDEX IF NOT EXISTS time_day ON time_entries (day)",
   "CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL)",
+  // scheduled visits (visits.js): the emails before a visit, and the pump-off request
+  "CREATE TABLE IF NOT EXISTS visits (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, day TEXT NOT NULL, slot TEXT NOT NULL DEFAULT '', pump_off INTEGER NOT NULL DEFAULT 1, note TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'scheduled', sent_first TEXT NOT NULL DEFAULT '', sent_remind TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+  "CREATE INDEX IF NOT EXISTS visits_day ON visits (status, day)",
   // a save sent from the phone's outbox carries its own id, so sending it twice makes one report
   "CREATE TABLE IF NOT EXISTS client_saves (client_id TEXT PRIMARY KEY, report_id TEXT NOT NULL, created_at TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS report_state (report_id TEXT PRIMARY KEY, released_at TEXT NOT NULL DEFAULT '', county_sent_at TEXT NOT NULL DEFAULT '', county_to TEXT NOT NULL DEFAULT '', token_hash TEXT NOT NULL DEFAULT '', token_exp TEXT NOT NULL DEFAULT '')",
