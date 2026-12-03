@@ -71,6 +71,7 @@ sent.length = 0; r = await J(await adm('/admin/api/bill-send', { id: draft.id, p
 ok(r.ok && sent.filter(x => x.to[0] === 'jackharman53@gmail.com').length === 1, 'resend emails it again');
 // daily: reminder at 15 days, alert when past due, never the county
 const sentAt = new Date(inv.created_at), day = n => new Date(sentAt.getTime() + n * 864e5);
+sql.exec("DELETE FROM reports WHERE id = 'a7c3e9d1f2b4a6c8e0d2'"); // the one-time WBT report seed is not part of this test
 sent.length = 0; await runDaily(env, day(5));
 ok(!sent.some(x => x.to[0] === 'jackharman53@gmail.com'), 'no reminder in the first two weeks');
 await runDaily(env, day(15));
