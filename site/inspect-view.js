@@ -31,6 +31,16 @@
   // rep: { visit_date, insp: { data, calc, photos } }, cust: { name, address, county, permit, sys_type }, op: { name, cert }
   OWI.homeHtml = function (rep, cust, op, photoUrl) {
     var d = rep.insp.data, c = rep.insp.calc, ov = OWI.overall(d.status), h = '';
+    if (d.drip && d.drip.simple) {
+      // drip systems: status and recommendations first, then the filled-in drip form
+      h += '<div class="rp"><h2>Your septic system check-up</h2><p>' + esc(cust.name) + ', ' + esc(cust.address) + '. Checked ' + esc(dt(rep.visit_date)) + ' by ' + esc(op.name) + ', certified operator, Overwatch Septic, LLC.</p>';
+      h += '<div class="ov ' + ov[0] + '"><b class="' + ov[0] + '">' + esc(ov[1]) + '</b><br>' + esc(ov[2]) + '</div>';
+      h += '<div class="ov todo"><b class="w">What you need to do</b><p>' + (d.recs ? esc(d.recs) : '<u>Nothing needed right now. See you at your next check-up.</u>') + '</p></div>';
+      h += '<p><b>Next check-up due:</b> ' + esc(dt(d.next_due) || 'to be scheduled') + '.</p>';
+      h += '<div class="drip" style="margin-top:14px">' + OWI.dripHtml(rep, cust, op) + '</div>';
+      if (photoUrl && rep.insp.photos) { h += '<h3>Photos</h3><div class="ph">'; for (var k = 1; k <= rep.insp.photos; k++) h += '<a href="' + esc(photoUrl(k)) + '" target="_blank" rel="noopener"><img src="' + esc(photoUrl(k)) + '" alt="Photo ' + k + ' from the visit" loading="lazy"></a>'; h += '</div>'; }
+      return h + '<p class="sm"><i>' + esc(op.name) + ', certified operator, certificate ' + esc(op.cert) + '. A copy of this report is filed with the county.</i></p></div>';
+    }
     h += '<div class="rp"><h2>Your septic system check-up</h2><p>' + esc(cust.name) + ', ' + esc(cust.address) + '. Checked ' + esc(dt(rep.visit_date)) + ' by ' + esc(op.name) + ', certified operator, Overwatch Septic, LLC.</p>';
     var acts = OWI.actions(d, c);
     h += '<div class="ov todo"><b class="w">What you need to do</b>';
@@ -63,6 +73,12 @@
 
   OWI.countyHtml = function (rep, cust, op) {
     var d = rep.insp.data, c = rep.insp.calc, lat = d.laterals || [], h = '';
+    if (d.drip && d.drip.simple) {
+      // drip systems: just the Supplemental Report Form, then status and signature
+      h += '<div class="rp drip">' + OWI.dripHtml(rep, cust, op) + '<p style="margin-top:14px"><b>Status of system:</b> ' + esc(d.status) + '. <b>Next inspection due:</b> ' + esc(dt(d.next_due) || '-') + '.</p>';
+      if (d.recs) h += '<p><b>Recommendations for owner:</b> ' + esc(d.recs) + '</p>';
+      return h + '<p>Certified Operator: ' + esc(op.name) + (op.cert ? ', ' + esc(op.cert) : '') + '. Overwatch Septic, LLC' + (rep.sent_owner ? '. Copy sent to owner ' + esc(dt(rep.sent_owner.slice(0, 10))) : '') + '.</p></div>';
+    }
     h += '<div class="rp"><h2 style="text-align:center">CERTIFIED OPERATOR MAINTENANCE/MONITORING REPORT</h2><div class="grid">';
     [['Owner', cust.name], ['Permit #', cust.permit], ['Location', cust.address + (cust.county ? '. ' + cust.county + ' County' : '')], ['Date of inspection', dt(rep.visit_date)], ['System', (cust.sys_desc || (cust.sys_type ? 'Type ' + cust.sys_type : '')) + (cust.design_flow ? '. Design flow ' + cust.design_flow + ' gpd' : '')], ['Last inspection', c.last ? dt(c.last) + ' (' + c.days + ' days earlier)' : '-'], ['Owner phone', cust.phone], ['Operator (ORC)', op.name + ', ' + op.cert + ', Overwatch Septic, LLC' + (op.phone ? ', ' + op.phone : '')], ['Type of inspection', d.inspect_type]].concat(permitRows(d, cust)).forEach(function (p) { h += '<span><b>' + esc(p[0]) + ':</b> ' + esc(p[1] || '-') + '</span>'; });
     h += '</div>';

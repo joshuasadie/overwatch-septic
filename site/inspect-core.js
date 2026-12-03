@@ -269,7 +269,8 @@
     B.push({ gap: 1, p: [['PreTreatment Type (if Present)', dr.pt_type || 'None']] });
     if (dr.pt_type) B.push({ p: [['Dosing Method Working Properly', yn('pt_dose')], ['Alarms Working Properly', yn('pt_alarm')]] });
     var se = d.septic || {}, pu = d.pump || {};
-    B.push({ gap: 1, p: [['Septic Tank Condition (Sludge Judged): Sludge', v(se.sludge) && se.sludge + ' in'], ['Scum', v(se.scum) && se.scum + ' in'], ['Total Depth', v(d.liquid_depth) && d.liquid_depth + ' in'], ['Needs Pumping or O.K. for Now', se.pump_needed === 'Yes' ? 'Needs pumping' : 'O.K. for now']] });
+    B.push({ gap: 1, p: [['Septic Tank Condition (Sludge Judged): Sludge', v(se.sludge) && se.sludge + ' in'], ['Scum', v(se.scum) && se.scum + ' in'], ['Total Depth', (function (x) { return v(x) && x + ' in'; })(dr.septic_depth != null ? dr.septic_depth : d.liquid_depth)], ['Needs Pumping or O.K. for Now', se.pump_needed === 'Yes' ? 'Needs pumping' : 'O.K. for now']] });
+    Object.keys(d.tanks || {}).forEach(function (id) { var t = d.tanks[id]; if (t.kind !== 'septic') return; B.push({ p: [[(t.name || 'Septic tank') + ': Sludge', v(t.sludge) && t.sludge + ' in'], ['Scum', v(t.scum) && t.scum + ' in'], ['Total Depth', v(t.total_depth != null ? t.total_depth : t.liquid_depth) && (t.total_depth != null ? t.total_depth : t.liquid_depth) + ' in'], ['Needs Pumping or O.K. for Now', t.pump_needed === 'Yes' ? 'Needs pumping' : 'O.K. for now']] }); });
     B.push({ p: [['Infiltration Signs', yn('st_infil')], ['Effluent Filter Checked', yn('sf_checked')], ['Filter Cleaned', yn('sf_cleaned')]] });
     B.push({ gap: 1, p: [['Pump Tank Condition (Sludge Judged): Sludge', v(pu.sludge) && pu.sludge + ' in'], ['Total Depth', v(dr.pump_depth) && dr.pump_depth + ' in'], ['Needs Pumping or O.K. for Now', pu.pump_needed === 'Yes' ? 'Needs pumping' : 'O.K. for now'], ['Infiltration Signs', yn('pt_infil')]] });
     B.push({ gap: 1, p: [['Drip Dispersal System, Number of Field Zones', v(dr.zones)]] });
@@ -279,13 +280,13 @@
     B.push({ p: [['Run Pump; Cycle Each Solenoid Valve - Was Flow Response Observed', yn('sol')]] });
     B.push({ p: [['Solenoid Valves Not Responding', dr.not_resp || 'None'], ['Malfunctioning Coils Replaced', dr.coils || 'None']] });
     B.push({ p: [['Check Filters for Clogging; Is Automatic Filter Cleaning Satisfactory', yn('autoclean')]] });
-    B.push({ p: [['Pre-Filter', v(dr.pre_psi) && dr.pre_psi + ' psi'], ['Post Filter', v(dr.post_psi) && dr.post_psi + ' psi'], ['Manual Cleaning of Filters Required/Done This Visit', yn('manual')]] });
+    B.push({ p: [['Manual Cleaning of Filters Required/Done This Visit', yn('manual')]] });
     if (dr.disinf === 'uv') B.push({ gap: 1, p: [['Disinfection System', 'U.V.'], ['Light Burning O.K.', yn('uv_ok')], ['Items Replaced', dr.replaced || 'None']] });
     else if (dr.disinf === 'chlorine') B.push({ gap: 1, p: [['Disinfection System', 'Chlorine'], ['Ample Tablet Supply', yn('tabs')]] });
     else B.push({ gap: 1, p: [['Disinfection System (if Present)', 'None']] });
-    var zf = d.zflush ? d.zflush.zones : [], rows = zf.map(function (z) { var r = OWI.zoneResult(z); return ['Field Zone ' + z.n, v(z.dose) + (r && /dose/.test(r.text) ? ' (low)' : ''), v(z.flush) + (r && /flush/.test(r.text) ? ' (low)' : ''), v(z.in_psi), com(z.etm), com(z.cycles)]; });
-    if (dr.sand) rows.push(['Sand Filter Zone', v(dr.sand.dose), v(dr.sand.flush), v(dr.sand.psi), com(dr.sand.etm), com(dr.sand.cycles)]);
-    B.push({ h: 'Field Zone Dosing and Flushing Rates (Measured):', t: [['', 'Irrig. Rate-GPM', 'Flush Rate-GPM', 'Headworks PSI', 'ETM', 'Cycles'], rows] });
+    var zf = d.zflush ? d.zflush.zones : [], rows = zf.map(function (z) { var r = OWI.zoneResult(z); return ['Field Zone ' + z.n, v(z.dose) + (r && /dose/.test(r.text) ? ' (low)' : ''), v(z.flush) + (r && /flush/.test(r.text) ? ' (low)' : ''), com(z.etm), com(z.cycles)]; });
+    if (dr.sand) rows.push(['Sand Filter Zone', v(dr.sand.dose), v(dr.sand.flush), com(dr.sand.etm), com(dr.sand.cycles)]);
+    B.push({ h: 'Field Zone Dosing and Flushing Rates (Measured):', t: [['', 'Irrig. Rate-GPM', 'Flush Rate-GPM', 'ETM', 'Cycles'], rows] });
     B.push({ gap: 1, p: [['Condition of Effluent Application Area: Vegetation Satisfactory', yn('veg')]] });
     B.push({ p: [['Any Wet Spots Observed in Field or Along Force Main', yn('wet')]] });
     B.push({ h: 'Notes, Observations, or Comments Upon the System (Provide Data From PLC if Available):', note: dr.notes || '' });
@@ -347,7 +348,7 @@
     d.tanks = {}; (sys.tanks || []).forEach(function (t) {
       var x = s.tanks && s.tanks[t.id]; if (!x) return; var k = t.kind === 'pump' ? 'pump' : 'septic', o = { kind: k, name: S(t.name, 60), checks: {} };
       OWI.TANK_ITEMS[k].forEach(function (it) { var a = x.checks && x.checks[it[0]]; if (YN.indexOf(a) >= 0) o.checks[it[0]] = a; });
-      o.scum = N(x.scum); o.sludge = N(x.sludge); o.pumped = D(x.pumped); o.pump_needed = x.pump_needed === 'Yes' ? 'Yes' : 'No';
+      o.scum = N(x.scum); o.sludge = N(x.sludge); o.total_depth = N(x.total_depth); o.pumped = D(x.pumped); o.pump_needed = x.pump_needed === 'Yes' ? 'Yes' : 'No';
       o.liquid_depth = N(x.liquid_depth); o.gal = N(x.gal); o.shape = x.shape === 'round' ? 'round' : 'rect'; o.a = N(x.a); o.b = N(x.b); o.gpi = N(x.gpi); o.design_pdr = N(x.design_pdr);
       var fl = x.floats || {}; o.floats = { alarm: N(fl.alarm), on: N(fl.on), off: N(fl.off), timed: N(fl.timed) }; o.amps = k === 'pump' ? N(x.amps) : null; var fw = x.flow || {}; o.flow = { off: N(fw.off), on: N(fw.on), min: N(fw.min) };
       d.tanks[t.id] = o;
@@ -364,7 +365,7 @@
     var dr = s.drip; d.drip = null;
     if (dr && typeof dr === 'object') {
       var o = { yn: {} }; OWI.DRIP_YN.forEach(function (it) { var a = dr.yn && dr.yn[it[0]]; if (YN.indexOf(a) >= 0) o.yn[it[0]] = a; });
-      o.arrival = /^\d{2}:\d{2}$/.test(dr.arrival || '') ? dr.arrival : ''; o.pt_type = S(dr.pt_type, 80); o.pump_depth = N(dr.pump_depth);
+      o.arrival = /^\d{2}:\d{2}$/.test(dr.arrival || '') ? dr.arrival : ''; o.pt_type = S(dr.pt_type, 80); o.pump_depth = N(dr.pump_depth); o.septic_depth = N(dr.septic_depth); o.simple = dr.simple === true;
       o.not_resp = S(dr.not_resp, 60); o.coils = S(dr.coils, 60); o.pre_psi = N(dr.pre_psi); o.post_psi = N(dr.post_psi);
       o.disinf = ['uv', 'chlorine'].indexOf(dr.disinf) >= 0 ? dr.disinf : 'none'; o.replaced = S(dr.replaced, 120); o.notes = S(dr.notes, 1500);
       var sd = dr.sand; o.sand = sd && typeof sd === 'object' ? { dose: N(sd.dose), flush: N(sd.flush), psi: N(sd.psi), etm: N(sd.etm), cycles: N(sd.cycles) } : null;

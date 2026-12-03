@@ -28,10 +28,11 @@
     if (pi.days !== null && pi.days <= 90) return '<div class="note"><b>The operation permit expires ' + E(OW.date(pi.expires)) + ' (in ' + pi.days + ' days).</b> Remind the owner to apply for renewal.</div>';
     return '';
   }
-  function tankBody(t) {
+  function tankBody(t, simple) {
     var id = t.id, f = function (k, label, v, extra) { return fld('x_' + id + '_' + k, label, dec + ' value="' + E(v == null ? '' : v) + '"' + (extra || '')); }, fl = t.floats || {};
     var h = OWI.TANK_ITEMS[t.kind].map(function (it) { return '<div class="item"><span>' + E(it[1]) + '</span>' + tri('t_' + id, it[0]) + '</div>'; }).join('');
     h += '<h4>Tank details (saved for next time)</h4><div class="two">' + f('gal', 'Tank size (gal)', t.gal) + '<div><label for="x_' + id + '_shape">Shape</label><select id="x_' + id + '_shape"><option value="rect"' + (t.shape === 'round' ? '' : ' selected') + '>Rectangular</option><option value="round"' + (t.shape === 'round' ? ' selected' : '') + '>Round</option></select></div>' + f('a', 'Inside length or diameter (in)', t.a) + '<div id="x_' + id + '_bw">' + f('b', 'Inside width (in)', t.b) + '</div></div>';
+    if (t.kind === 'septic' && simple) return '<div class="three">' + fld('x_' + id + '_sl', 'Sludge (in)', dec) + fld('x_' + id + '_sc', 'Scum (in)', dec) + fld('x_' + id + '_td', 'Total depth (in)', dec) + '</div>' + pickPump('x_' + id + '_pn', 'Needs pumping, or O.K. for now') + '<div hidden>' + h + f('ld', 'Liquid depth (in)', t.liquid_depth) + auto('x_' + id + '_slp', 'Sludge, % of liquid depth') + fld('x_' + id + '_pd', 'Date of last pumpout', 'type="date"') + '</div>';
     if (t.kind === 'septic') return h + '<div class="two">' + f('ld', 'Liquid depth (in)', t.liquid_depth) + '</div><div class="three">' + fld('x_' + id + '_sc', 'Scum (in)', dec) + fld('x_' + id + '_sl', 'Sludge (in)', dec) + auto('x_' + id + '_slp', 'Sludge, % of liquid depth') + '</div><div class="two">' + fld('x_' + id + '_pd', 'Date of last pumpout', 'type="date"') + '<div><label for="x_' + id + '_pn">Pumping needed?</label><select id="x_' + id + '_pn"><option>No</option><option>Yes</option></select></div></div>';
     return h + '<div class="two"><div><label for="x_' + id + '_gpi">Gallons per inch</label><input id="x_' + id + '_gpi" ' + dec + ' value="' + E(t.gpi == null ? '' : t.gpi) + '">' + fm('x_' + id + '_gpi') + '</div>' + f('dpdr', 'Design PDR, pump delivery rate (gpm)', t.design_pdr) + '</div>' +
       '<h4>Float settings (inches above tank bottom, lowest to highest)</h4><div class="two">' + f('foff', 'Pump off', fl.off) + f('ft', 'Timed float (if there is one)', fl.timed) + f('fon', 'Pump on', fl.on) + f('fa', 'Alarm', fl.alarm) + '</div><div class="two">' + fld('x_' + id + '_amps', 'Pump running amps (A)', dec) + '</div><div class="two">' + auto('x_' + id + '_draw', 'Drawdown (in)') + auto('x_' + id + '_dose', 'Dose volume (gal)') + '</div>' +
@@ -43,7 +44,7 @@
     return '<div data-card="' + E(cd.id) + '" class="kcard">' + (cd.items || []).map(function (l, i) { return cardRow(l, i); }).join('') + '</div><div class="row" style="margin-top:8px"><input id="kn_' + E(cd.id) + '" maxlength="120" placeholder="Add a check for this system" aria-label="New check for ' + E(cd.title) + '" style="flex:1 1 220px"><button type="button" class="b alt" data-addrow="' + E(cd.id) + '">Add check</button></div><p class="mute sm">A check you add is kept for this system\'s future visits. Remove it in System setup.</p>';
   }
   function build(sys, prev) {
-    sys = sys || {}; secN = 0; SEC = []; var drip = sys.zone_word === 'Zone'; var h = '<h2>New inspection</h2><p class="mute" style="margin:0 0 6px">' + (drip ? 'Drip system: this form follows the Supplemental Report Form for Wastewater Drip Systems. ' : '') + 'Blue boxes fill in by themselves. Your answers are saved on this device as you go.</p><div class="row" style="justify-content:space-between"><span class="pill good" id="saved">Not saved yet</span><span class="pill warn" id="needs">0 items need attention</span></div>' + permitBanner(sys) + '<form id="inf" novalidate>';
+    sys = sys || {}; secN = 0; SEC = []; var drip = sys.zone_word === 'Zone'; var h = '<h2>New inspection</h2><p class="mute" style="margin:0 0 6px">' + (drip ? 'Drip system: this is the Supplemental Report Form for Wastewater Drip Systems. ' : '') + 'Blue boxes fill in by themselves. Your answers are saved on this device as you go.</p><div class="row" style="justify-content:space-between"><span class="pill good" id="saved">Not saved yet</span><span class="pill warn" id="needs">0 items need attention</span></div>' + permitBanner(sys) + '<form id="inf" novalidate>';
     h += det('System and visit', '<div class="two">' + fld('i_date', 'Date of inspection', 'type="date" value="' + today() + '"') + '<div><label for="i_type">Type of inspection</label><select id="i_type">' + OWI.TYPES.map(function (t) { return '<option>' + t + '</option>'; }).join('') + '</select></div>' +
       fld('s_desc', 'Type of system', 'value="' + E(sys.sys_desc || (D.customer.sys_type ? 'Type ' + D.customer.sys_type : '')) + '"') + fld('s_flow', 'Design flow (gpd)', dec + ' value="' + E(sys.design_flow == null ? '' : sys.design_flow) + '"') +
       fld('s_sgal', 'Septic tank (gal)', dec + ' value="' + E(sys.septic_gal == null ? '' : sys.septic_gal) + '"') + fld('s_ld', 'Liquid depth (in)', dec + ' value="' + E(sys.liquid_depth == null ? '' : sys.liquid_depth) + '"') +
@@ -105,38 +106,43 @@
   // ---- drip systems: the Supplemental Report Form for Wastewater Drip Systems
   var dtri = function (k) { var it = OWI.DRIP_YN.filter(function (x) { return x[0] === k; })[0]; return '<div class="item"><span>' + E(it[1]) + '</span>' + tri('drip', k) + '</div>'; };
   var nowHM = function () { var d = new Date(); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); };
+  // Drip systems: only the Supplemental Report Form for Wastewater Drip Systems, in its order, then Finish.
+  // The standard sections are still built (hidden) so the numbers and drafts work the same way.
+  var pickPump = function (id, label) { return '<div><label for="' + id + '">' + label + '</label><select id="' + id + '"><option value="No">O.K. for now</option><option value="Yes">Needs pumping</option></select></div>'; };
   function layout(drip) {
     var by = {}; SEC.forEach(function (x) { by[x.id] = x; });
     if (!drip) return SEC.map(secHtml).join('');
-    var sys = ctx.sys || {}, c = D.customer, pm = sys.permit || {};
-    // 1. visit: what the form header asks for, filled in from the customer and System setup
-    by.c1.t = 'Visit'; by.c1.b = '<div class="two">' + fld('d_arr', 'Arrival time', 'type="time" value="' + nowHM() + '"') + auto('d_by', 'Performed by') + auto('d_loc', 'Facility location') + auto('d_cty', 'County') + auto('d_gpd', 'Permitted gallons per day') + '</div>' + by.c1.b;
-    // the pump rate test moves to the standard checks; the meters lead the drip form
-    var f = by.c6.b, k = f.indexOf('<h4>Meter readings</h4>');
-    var meters = { t: 'Flow meter', b: '<p class="mute sm" style="margin-top:0">Type today\'s flow meter reading in the table. The rest fills in.</p><div class="two">' + auto('d_last', 'Last visit reading') + auto('d_used', 'Pumped since last visit (gal)') + auto('d_avg', 'Average gallons per day') + '</div><p class="sm" id="d_pct"></p>' + f.slice(k), o: true, id: 'c6' };
-    by.c4.b += '<h4>Pump rate test</h4>' + f.slice(0, k).replace('<h4>Pump rate test</h4>', '');
+    var sys = ctx.sys || {};
+    // 1. visit: what the form header asks for. Date and last inspection move in from the hidden first section.
+    var visit = { t: 'Visit', id: 'cdvis', o: true, b: '<div class="two" id="dv_grid">' + auto('d_loc', 'Facility location') + auto('d_cty', 'County') + '<div id="dv_date"></div>' + fld('d_arr', 'Arrival time', 'type="time" value="' + nowHM() + '"') + auto('d_by', 'Performed by') + auto('d_gpd', 'Permitted gallons per day') + '<div id="dv_last"></div><div id="dv_days"></div></div>' };
+    var meters = { t: 'Flow meter', id: 'cdmet', o: true, b: '<div class="two"><div><label for="m_fl">Today\'s flow meter reading</label><div id="dv_fl"></div></div>' + auto('d_last', 'Last visit flow meter reading') + auto('d_used', 'Gallons pumped since last visit') + auto('d_avg', 'Calculated average gallons per day') + '</div><p class="sm" id="d_pct"></p>' };
     var pre = { t: 'Pretreatment (if present)', id: 'cdpre', b: fld('d_ptt', 'Pretreatment type (leave blank if none)', 'maxlength="80"') + '<div id="d_ptb" hidden>' + dtri('pt_dose') + dtri('pt_alarm') + '</div>' };
-    by.c2.b += '<h4>Effluent filter (drip form)</h4>' + dtri('sf_checked') + dtri('sf_cleaned');
-    by.c3.b += '<div class="two">' + fld('d_pdep', 'Total depth (in)', dec) + '</div>';
+    var hidden = function (x) { return '<div hidden>' + x + '</div>'; };
+    var septic = { t: E(sys.septic_name || 'Septic tank'), id: 'c2', o: true, b: '<div class="three">' + fld('i_sl', 'Sludge (in)', dec) + fld('i_sc', 'Scum (in)', dec) + fld('d_sdep', 'Total depth (in)', dec) + '</div>' + pickPump('i_spn', 'Needs pumping, or O.K. for now') + dtri('st_infil') + dtri('sf_checked') + dtri('sf_cleaned') +
+      hidden(checklist(OWI.SECTIONS[0]) + auto('i_slp', 'Sludge, % of liquid depth') + '<p id="slw"></p>' + fld('i_spd', 'Date of last pumpout', 'type="date"')) };
+    var extraSeptic = (sys.tanks || []).filter(function (t) { return t.kind === 'septic'; }).map(function (t) { return { t: E(t.name || 'Septic tank'), id: 'cx_' + t.id, o: true, b: tankBody(t, true) }; });
+    var pump = { t: E(sys.pump_name || 'Pump tank'), id: 'c3', o: true, b: '<div class="two">' + fld('i_psl', 'Sludge (in)', dec) + fld('d_pdep', 'Total depth (in)', dec) + '</div>' + pickPump('i_ppn', 'Needs pumping, or O.K. for now') + dtri('pt_infil') +
+      hidden(checklist(OWI.SECTIONS[1]) + fld('i_psc', 'Scum (in)', dec) + fld('i_ppd', 'Date of last pumpout', 'type="date"')) };
     var disp = { t: 'Drip dispersal', id: 'cddisp', o: true, b: '<div class="two">' + auto('d_zn', 'Number of field zones') + auto('d_telq', 'Telemetry required?') + '</div>' + dtri('hw_alarm') + dtri('telem') + dtri('nv_flow') + dtri('sol') +
       '<div class="two">' + fld('d_nr', 'Solenoid valves not responding', 'maxlength="60" placeholder="Zone numbers"') + fld('d_coil', 'Malfunctioning coils replaced', 'maxlength="60" placeholder="Zone numbers"') + '</div>' + dtri('autoclean') +
-      '<div class="three">' + fld('d_pre', 'Pre-filter psi', dec) + fld('d_post', 'Post-filter psi', dec) + auto('d_drop', 'Pressure drop') + '</div>' + dtri('manual') };
+      dtri('manual') };
     var dis = { t: 'Disinfection (if present)', id: 'cddis', b: '<label for="d_dis">Disinfection system</label><select id="d_dis"><option value="none">None</option><option value="uv">U.V.</option><option value="chlorine">Chlorine</option></select><div id="d_uv" hidden>' + dtri('uv_ok') + fld('d_rep', 'Any items replaced?', 'maxlength="120"') + '</div><div id="d_cl" hidden>' + dtri('tabs') + '</div>' };
-    var area = { t: 'Effluent application area', id: 'cdarea', b: dtri('veg') + dtri('wet') };
-    var notes = { t: 'Notes and PLC data', id: 'cdnote', b: '<label for="d_notes">Notes, observations, or comments upon the system (data from the PLC if available)</label><textarea id="d_notes" maxlength="1500"></textarea>' };
-    var std = function (x, t) { if (!x) return null; x.t = 'Standard report: ' + (t || x.t); return x; };
-    var fld5 = by.c5, lk = fld5.b.indexOf('<h4>Lateral head readings</h4>'); if (lk > 0) fld5.b = fld5.b.slice(0, lk) + '<div hidden>' + fld5.b.slice(lk) + '</div>';
-    var order = [by.c1, meters, pre, by.c2, by.c3, disp, dis, by.czf, area, notes, std(by.cfac), std(by.c4), std(fld5, 'Field checks')]
-      .concat(SEC.filter(function (x) { return /^c[xk]_/.test(x.id); }).map(function (x) { return std(x); })).concat([by.c7, by.c8]);
-    return order.filter(Boolean).map(secHtml).join('');
+    var area = { t: 'Effluent application area', id: 'cdarea', o: true, b: dtri('veg') + dtri('wet') };
+    var notes = { t: 'Notes and PLC data', id: 'cdnote', o: true, b: '<label for="d_notes">Notes, observations, or comments upon the system (data from the PLC if available)</label><textarea id="d_notes" maxlength="1500"></textarea>' };
+    var shown = [visit, meters, pre, septic].concat(extraSeptic).concat([pump, disp, dis, by.czf, area, notes, by.c8]).filter(Boolean);
+    // everything else stays on the page, hidden, so its fields keep working (and hold the system's saved numbers)
+    var rest = SEC.filter(function (x) { return ['c2', 'c3', 'czf', 'c8'].indexOf(x.id) < 0 && !(x.id.indexOf('cx_') === 0 && extraSeptic.some(function (e) { return e.id === x.id; })); });
+    return shown.map(secHtml).join('') + '<div hidden id="dhide">' + rest.map(function (x) { return '<div><span id="' + x.id + '"></span>' + x.b + '</div>'; }).join('') + '</div>';
   }
+  // on the drip form, a few fields built in the hidden standard sections move into place
+  function dripPlace() { [['i_date', 'dv_date'], ['a_last', 'dv_last'], ['a_days', 'dv_days']].forEach(function (q) { var e = $(q[0]), to = $(q[1]); if (e && to) to.replaceWith(e.parentNode); }); var fl = $('m_fl'), sl = $('dv_fl'); if (fl && sl) { sl.replaceWith(fl); fl.removeAttribute('aria-label'); } }
   function dripZoneBody(sys, prev) {
     var zs = (sys.laterals && sys.laterals.length ? sys.laterals : [{}, {}, {}]), pz = (prev && prev.zflush) || [];
     var cell = function (id, lbl, ph) { return '<td><input id="' + id + '" ' + dec + ' aria-label="' + lbl + '"' + (ph != null ? ' placeholder="' + E(ph) + '"' : '') + ' style="min-width:54px"></td>'; };
-    var row = function (key, label, L) { return '<tr data-zf="' + key + '"><td><b>' + label + '</b></td>' + cell('zf_dose_' + key, label + ' dose gpm', L.dose_gpm) + cell('zf_fl_' + key, label + ' flush gpm', L.flush_gpm) + cell('zf_in_' + key, label + ' headworks psi') + cell('zf_etm_' + key, label + ' ETM') + cell('zf_cyc_' + key, label + ' cycles') + '</tr>'; };
-    var last = pz.length ? 'Last visit: ' + pz.map(function (p) { return 'zone ' + p.n + ' ' + (p.flush == null ? '-' : p.flush) + ' gpm flush, ' + (p.in_psi == null ? '-' : p.in_psi) + ' psi'; }).join('; ') + '.' : '';
+    var row = function (key, label, L) { return '<tr data-zf="' + key + '"><td><b>' + label + '</b></td>' + cell('zf_dose_' + key, label + ' dose gpm', L.dose_gpm) + cell('zf_fl_' + key, label + ' flush gpm', L.flush_gpm) + cell('zf_etm_' + key, label + ' ETM') + cell('zf_cyc_' + key, label + ' cycles') + '</tr>'; };
+    var last = pz.length ? 'Last visit: ' + pz.map(function (p) { return 'zone ' + p.n + ' ' + (p.flush == null ? '-' : p.flush) + ' gpm flush'; }).join('; ') + '.' : '';
     return '<p class="mute sm" style="margin-top:0">Measured dose (irrigation) and flush rates for each zone. The grey numbers are the design rates from System setup. Use the meter timer below, or type the gpm.' + (last ? ' ' + E(last) : '') + '</p>' +
-      '<div class="tw"><table class="lat"><thead><tr><th>Zone</th><th>Dose gpm</th><th>Flush gpm</th><th>Headworks psi</th><th>ETM</th><th>Cycles</th></tr></thead><tbody id="zfb">' +
+      '<div class="tw"><table class="lat"><thead><tr><th>Zone</th><th>Dose gpm</th><th>Flush gpm</th><th>ETM</th><th>Cycles</th></tr></thead><tbody id="zfb">' +
       zs.map(function (L, i) { return row(i, String(i + 1), L); }).join('') + '</tbody><tbody id="sandb" hidden>' + row('s', 'Sand filter', {}).replace('data-zf="s"', 'data-sand="1"') + '</tbody></table></div>' +
       '<label class="ck"><input type="checkbox" id="d_sand"> Sand filter zone present</label>' +
       '<div class="item" style="display:block;background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:8px"><b>Meter timer</b>' +
@@ -153,13 +159,13 @@
   function dripData() {
     if (!$('d_arr')) return null; var yn = {}; OWI.DRIP_YN.forEach(function (it) { var a = triVal('drip', it[0]); if (a) yn[it[0]] = a; });
     var sand = $('d_sand').checked ? { dose: num('zf_dose_s'), flush: num('zf_fl_s'), psi: num('zf_in_s'), etm: num('zf_etm_s'), cycles: num('zf_cyc_s') } : null;
-    return { yn: yn, arrival: val('d_arr'), pt_type: val('d_ptt'), pump_depth: num('d_pdep'), not_resp: val('d_nr'), coils: val('d_coil'), pre_psi: num('d_pre'), post_psi: num('d_post'), disinf: val('d_dis'), replaced: val('d_rep'), notes: $('d_notes').value, sand: sand, zones: document.querySelectorAll('#zfb tr').length };
+    return { simple: true, yn: yn, arrival: val('d_arr'), pt_type: val('d_ptt'), septic_depth: num('d_sdep'), pump_depth: num('d_pdep'), not_resp: val('d_nr'), coils: val('d_coil'), pre_psi: num('d_pre'), post_psi: num('d_post'), disinf: val('d_dis'), replaced: val('d_rep'), notes: $('d_notes').value, sand: sand, zones: document.querySelectorAll('#zfb tr').length };
   }
   function dripCalc(d, c, sys) {
     if (!$('d_arr')) return; var cu = D.customer, pm = sys.permit || {};
     setv('d_by', A.cfg.operator.name + ', ' + A.cfg.operator.cert); setv('d_loc', (sys.addresses && sys.addresses[0]) || cu.address || ''); setv('d_cty', cu.county || pm.county || ''); setv('d_gpd', sys.design_flow == null ? 'Not set in System setup' : sys.design_flow);
     setv('d_zn', document.querySelectorAll('#zfb tr').length); setv('d_telq', sys.design_flow == null ? 'Set design flow in System setup' : sys.design_flow > OWI.TELEMETRY_GPD ? 'Yes, over ' + OWI.TELEMETRY_GPD + ' gpd' : 'No, ' + OWI.TELEMETRY_GPD + ' gpd or less');
-    var pr = num('d_pre'), po = num('d_post'); setv('d_drop', pr !== null && po !== null ? Math.round((pr - po) * 10) / 10 + ' psi' : '');
+    
     $('d_pct').textContent = c.flow_pct != null ? c.flow_day + ' gpd is ' + c.flow_pct + '% of the ' + sys.design_flow + ' gpd permit.' : 'Average gallons per day shows here once there is a meter reading from an earlier visit.';
     var pv = ctx.prev || {}; setv('d_last', pv.flow == null ? 'No earlier reading' : Number(pv.flow).toLocaleString('en-US')); setv('d_used', c.flow_used == null ? '' : c.flow_used.toLocaleString('en-US')); setv('d_avg', c.flow_day == null ? '' : c.flow_day.toLocaleString('en-US'));
     $('d_ptb').hidden = !val('d_ptt'); $('d_uv').hidden = val('d_dis') !== 'uv'; $('d_cl').hidden = val('d_dis') !== 'chlorine'; $('sandb').hidden = !$('d_sand').checked;
@@ -195,7 +201,7 @@
     var id = t.id, g = function (k) { return num('x_' + id + '_' + k); }, o = { kind: t.kind, name: t.name, checks: {} };
     OWI.TANK_ITEMS[t.kind].forEach(function (it) { var b = document.querySelector('.tri[data-s="t_' + id + '"][data-i="' + it[0] + '"] button[aria-pressed="true"]'); if (b) o.checks[it[0]] = b.getAttribute('data-v'); });
     o.gal = g('gal'); o.shape = val('x_' + id + '_shape'); o.a = g('a'); o.b = g('b'); o.gpi = g('gpi');
-    if (t.kind === 'septic') { o.liquid_depth = g('ld'); o.scum = g('sc'); o.sludge = g('sl'); o.pumped = val('x_' + id + '_pd'); o.pump_needed = val('x_' + id + '_pn'); }
+    if (t.kind === 'septic') { o.liquid_depth = g('ld'); o.scum = g('sc'); o.sludge = g('sl'); o.pumped = val('x_' + id + '_pd'); o.pump_needed = val('x_' + id + '_pn'); o.total_depth = g('td'); }
     else { o.design_pdr = g('dpdr'); o.floats = { alarm: g('fa'), on: g('fon'), off: g('foff'), timed: g('ft') }; o.amps = g('amps'); o.flow = { off: g('off'), on: g('on'), min: g('min') }; }
     return o;
   }
@@ -254,8 +260,19 @@
     var bad = OWI.problems(d).length; $('needs').textContent = bad + (bad === 1 ? ' item needs' : ' items need') + ' attention'; $('needs').className = 'pill ' + (bad ? 'bad' : 'warn');
     var counts = {}; OWI.SECTIONS.forEach(function (sec, i) { counts[sec.k] = [Object.keys(d.checks[sec.k]).length, sec.items.length]; });
     ['septic:c2', 'pump:c3', 'controls:c4', 'field:c5'].forEach(function (z) { var a = z.split(':'); $(a[1]).textContent = counts[a[0]][0] + ' of ' + counts[a[0]][1] + ' answered'; });
+    if (d.drip) return dripStatus(d, c, bad);
     var answered = 0; OWI.SECTIONS.forEach(function (sec) { answered += counts[sec.k][0]; }); Object.keys(d.tanks).forEach(function (id) { answered += Object.keys(d.tanks[id].checks).length; }); Object.keys(d.cards).forEach(function (id) { d.cards[id].rows.forEach(function (r) { if (r.a) answered++; }); }); if (mf) answered++; var ck = d.checks.controls || {};
     var sug = !answered ? 'Incomplete inspection' : (mf || ck.alarm === 'no' || ck.floats === 'no') ? 'Malfunctioning' : (bad || xbad || c.eff_ok === false || c.pump_now) ? 'Needs maintenance' : 'Compliant', st = $('i_status');
+    if (!st.dataset.touched && answered) st.value = sug; $('stw').textContent = answered ? 'Suggested from your answers: ' + sug + '. You can change it.' : '';
+    return d;
+  }
+  // drip form: answered counts per section, and the suggested status, from the drip questions only
+  function dripStatus(d, c, bad) {
+    var Y = d.drip.yn, n = function (ks) { return ks.filter(function (k) { return Y[k]; }).length; };
+    $('c2').textContent = n(['st_infil', 'sf_checked', 'sf_cleaned']) + ' of 3 answered'; $('c3').textContent = n(['pt_infil']) + ' of 1 answered'; (ctx.sys.tanks || []).forEach(function (t) { var e = $('cx_' + t.id); if (e && t.kind === 'septic') e.textContent = ''; });
+    var low = d.zflush ? d.zflush.zones.some(function (z) { var r = OWI.zoneResult(z); return r && r.bad; }) : false;
+    var pumpNow = d.septic.pump_needed === 'Yes' || d.pump.pump_needed === 'Yes' || Object.keys(d.tanks).some(function (id) { return d.tanks[id].pump_needed === 'Yes'; });
+    var answered = Object.keys(Y).length, sug = !answered ? 'Incomplete inspection' : (Y.hw_alarm === 'no' || Y.wet === 'yes') ? 'Malfunctioning' : (bad || low || pumpNow) ? 'Needs maintenance' : 'Compliant', st = $('i_status');
     if (!st.dataset.touched && answered) st.value = sug; $('stw').textContent = answered ? 'Suggested from your answers: ' + sug + '. You can change it.' : '';
     return d;
   }
@@ -319,7 +336,7 @@
     OW.api('/admin/api/system?customer_id=' + D.customer.id + '&date=' + today()).then(function (j) {
       if (!j.ok) return A.fail(j);
       ctx = { prev: j.prev, sys: j.system || {}, first: j.first || '' };
-      $('panel').innerHTML = build(j.system, j.prev);
+      $('panel').innerHTML = build(j.system, j.prev); dripPlace();
       OWI.WORDS.forEach(function (w) { $('w_s_' + w.k).value = w.d; setWord(w.k); });
       var raw = ''; try { raw = localStorage.getItem(draftKey) || ''; } catch (e) {}
       if (raw) { try { var dr = JSON.parse(raw); restore(dr.form); OW.toast('Restored your unsaved draft.'); } catch (e) {} }
