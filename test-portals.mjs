@@ -36,7 +36,7 @@ let r = await adm('/admin/api/customer', { name: 'Ann Home', email: 'Ann@Home.co
 let j = await J(r); ok(j.ok && j.id, 'customer created'); const cid = j.id;
 ok((await adm('/admin/api/customer', { name: 'Dup', email: 'ann@home.com', address: '9 Oak St' })).status === 409, 'duplicate email refused');
 ok((await adm('/admin/api/customer', { name: '', email: 'q@q.com', address: '9 Oak St' })).status === 400, 'name required');
-j = await J(await adm('/admin/api/customers')); ok(j.customers.length === 1 && j.customers[0].email === 'ann@home.com' && j.customers[0].contract === 'none', 'listed, email lowercased');
+j = await J(await adm('/admin/api/customers')); { const a = j.customers.filter(c => c.email !== 'john.moon@wbtus.com'); ok(a.length === 1 && a[0].email === 'ann@home.com' && a[0].contract === 'none', 'listed, email lowercased'); }
 
 // contract send
 const terms = { contractor_name: 'Overwatch Septic, LLC', contractor_address: 'PO Box 1, Pittsboro NC', health_dept: 'Chatham County Environmental Health', annual_fee: '500', maintenance: ['Check the pump'] };

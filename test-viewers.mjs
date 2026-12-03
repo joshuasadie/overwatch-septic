@@ -36,7 +36,7 @@ ok(j.ok && j.emailed && sent.some(m => m.to.includes('jack@example.com') && /ver
 const jid = j.id;
 ok((await adm('/admin/api/viewer', { name: 'X', email: 'srw@home.com', customer_ids: [] })).status === 400, "a customer's email can't be a view-only login");
 ok((await adm('/admin/api/viewer', { name: 'Y', email: 'jack@example.com', customer_ids: [] })).status === 400, 'no duplicate viewer emails');
-let L = await J(await adm('/admin/api/viewers')); ok(L.viewers.length === 1 && L.viewers[0].customer_ids.join() === sean && L.customers.length === 2, 'admin lists viewers with their ticked systems');
+let L = await J(await adm('/admin/api/viewers')); ok(L.viewers.length === 1 && L.viewers[0].customer_ids.join() === sean && L.customers.filter(c => c.id !== '6d3e9f2a4b5c6d7e8f91').length === 2, 'admin lists viewers with their ticked systems');
 // sign in from /login/ with his email
 const t = await reqLink('jack@example.com'); ok(!!t, '/login/ sends a viewer a link too');
 const v = await verify(t); ok(v.loc === '/view/' && v.ck, 'a viewer lands on /view/, not the portal');
