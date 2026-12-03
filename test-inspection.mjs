@@ -272,6 +272,12 @@ ok(/<th>Field Zone 2<\/th><td><b>4\.6 \(low\)<\/b><\/td>/.test(dc) && /1,402/.te
   const lk = await J(await adm('/admin/api/inspection', { report_id: sp.id, customer_id: wid, visit_date: '2027-12-02', data: sr.insp.data, system: dsys2 }));
   ok(!lk.ok && /already approved/.test(lk.error), 'a sent report can no longer be edited');
   await DB.prepare('DELETE FROM reports WHERE id = ?').bind(sp.id).run();
+  // a meter reading from a repair visit, newer than the last report, is what the next report counts from
+  await DB.prepare("INSERT INTO meter_readings (id, customer_id, day, flow, note, created_at) VALUES ('mr1', ?, '2027-11-20', 505000, '', 'x')").bind(wid).run();
+  const mr = await J(await adm('/admin/api/inspection', { customer_id: wid, visit_date: '2027-12-07', data: form({ meters: { flow: 507000 }, drip: { ...drip, simple: true } }), system: dsys }));
+  const mrr = (await J(await adm('/admin/api/customer/' + wid))).reports.find(x => x.id === mr.id);
+  ok(mr.ok && mrr.insp.calc.flow_used === 2000 && mrr.insp.calc.days === 17 && mrr.insp.calc.flow_day === 118, 'a meter reading between reports is the last reading');
+  await DB.prepare('DELETE FROM reports WHERE id = ?').bind(mr.id).run(); await DB.prepare("DELETE FROM meter_readings WHERE id = 'mr1'").run();
   await adm('/admin/api/system', { customer_id: wid, system: dsys });
 }
 ok(!/Supplemental Report Form/.test(OWI0.countyHtml({ visit_date: '2027-01-10', insp: j.reports.find(x => x.visit_date === '2027-05-01').insp }, { name: 'S', address: 'x' }, zd.operator)), 'a report without the drip form does not get the drip page');

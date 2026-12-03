@@ -48,6 +48,9 @@ export async function saveSystem(env, who, c, b) {
 // the newest earlier inspection: the "last time" column and the per-day meter math start from it
 async function previous(env, cid, date, skip) {
   const r = await env.DB.prepare("SELECT r.visit_date, i.data FROM reports r JOIN inspections i ON i.report_id = r.id WHERE r.customer_id = ? AND r.visit_date < ? AND r.id != ? ORDER BY r.visit_date DESC, r.created_at DESC LIMIT 1").bind(cid, date, skip || '').first();
+  // a meter reading taken outside an inspection (a repair visit, say) counts when it is newer than the last report
+  const mr = await env.DB.prepare('SELECT day, flow FROM meter_readings WHERE customer_id = ? AND day < ? ORDER BY day DESC LIMIT 1').bind(cid, date).first();
+  if (mr && (!r || mr.day > r.visit_date)) { const z = r ? jparse(r.data, {}) : {}; return { date: mr.day, et: null, events: null, flow: mr.flow, turnups: [], septic_pumped: z.septic && z.septic.pumped, zflush: z.zflush ? z.zflush.zones.map(q => ({ n: q.n, in_psi: q.in_psi, out_psi: q.out_psi, flush: q.flush })) : [], reading: true }; }
   if (!r) return null;
   const d = jparse(r.data, {});
   return { date: r.visit_date, et: d.meters && d.meters.et, events: d.meters && d.meters.events, flow: d.meters && d.meters.flow, turnups: (d.laterals || []).map(l => l.turnup), septic_pumped: d.septic && d.septic.pumped, zflush: d.zflush ? d.zflush.zones.map(z => ({ n: z.n, in_psi: z.in_psi, out_psi: z.out_psi, flush: z.flush })) : [] };
