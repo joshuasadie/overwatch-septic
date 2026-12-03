@@ -108,6 +108,19 @@
   var nowHM = function () { var d = new Date(); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); };
   // Drip systems: only the Supplemental Report Form for Wastewater Drip Systems, in its order, then Finish.
   // The standard sections are still built (hidden) so the numbers and drafts work the same way.
+  // O&M 103 typical site visit tasks, shown where each result is recorded (pressure readings left out)
+  var HOW = {
+    meter: ['Step 1, first thing on site', 'Record the meter total, date and time, and any ETM and cycle counts. If effluent samples are needed, take them now, before any testing. If there is water on site, run a hose to the pump tank for the tests; otherwise run water in through the sewer.'],
+    nv: ['Step 2', 'Turn the pump on with no zone valves open and watch the meter. There should be no steady flow; flow means a zone valve is not sealing or has a torn diaphragm. <span class="hw">Do not run the pump this way more than 2 minutes.</span>'],
+    sol: ['Steps 3 and 4', '<b>Step 3.</b> With the pump running, switch each zone valve on by itself and watch the meter respond, so you know it opens and closes on demand. With the zone pressurized, cycle its flush valve and look at the flush water for sludge (it can mean low flushing velocity or no flow). Check the control wiring.<br><b>Step 4, by ear.</b> Pump off: flip each H-O-A switch near the panel and listen for a "th-chick" from the solenoid (on homes, this covers backwash, zone and flush valves). No click, or a blown fuse: replace that coil and test again.'],
+    zone: ['Step 5', 'With water in the pump tank and the pump running, dose one zone until flow through the meter is steady. Time it over 60 seconds (or use the meter timer) and record the irrigation rate. Without stopping the pump, open that zone\'s flush valve, wait up to a minute, then time and record the flush rate. Repeat for every zone.'],
+    alarm: ['Step 6', 'Test the high-water alarm: raise the float and confirm the alarm sounds and lights.'],
+    filt: ['Step 7', 'Follow the maker\'s guidance on when to clean (low field flow and the like). Have spare o-rings and filter elements on hand. Cut power to the PLC or lock out the pumps, relieve pressure (open a zone valve or loosen a union), then open the filter covers and clean the screens or disc spines with soap, water, acid or bleach as the maker says.'],
+    close: ['Step 8, before you leave', 'Put every access point back: risers covered and locked. A wire tie on a lid shows whether anyone has opened it.']
+  };
+  var howHid = function () { try { return JSON.parse(localStorage.getItem('ow_how_hide') || '{}'); } catch (e) { return {}; } };
+  var how = function (k) { var x = HOW[k]; return '<details class="how" data-how="' + k + '"' + (howHid()[k] ? '' : ' open') + ' id="how_' + k + '"><summary>' + x[0] + ': how to</summary>' + x[1] + '</details>'; };
+  var STEPS = [['how_meter', 'Read the flow meter', ', ETM and cycles. Take samples now if needed. Add water to the pump tank if you can.'], ['how_nv', 'Pump on, no zones open', ': no flow through the meter (2 minutes max).'], ['how_sol', 'Cycle each zone valve and flush valve', '; check the flush water for sludge.'], ['how_sol', 'Check solenoids by ear', ' with the H-O-A switches, pump off.'], ['how_zone', 'Dose each zone', ', then flush it, and time both rates.'], ['how_alarm', 'Test the high-water alarm', '.'], ['how_filt', 'Check and clean the filters', '.'], ['how_close', 'Close up', ': risers covered and locked.']];
   var pickPump = function (id, label) { return '<div><label for="' + id + '">' + label + '</label><select id="' + id + '"><option value="No">O.K. for now</option><option value="Yes">Needs pumping</option></select></div>'; };
   function layout(drip) {
     var by = {}; SEC.forEach(function (x) { by[x.id] = x; });
@@ -115,7 +128,7 @@
     var sys = ctx.sys || {};
     // 1. visit: what the form header asks for. Date and last inspection move in from the hidden first section.
     var visit = { t: 'Visit', id: 'cdvis', o: true, b: '<div class="two" id="dv_grid">' + auto('d_loc', 'Facility location') + auto('d_cty', 'County') + '<div id="dv_date"></div>' + fld('d_arr', 'Arrival time', 'type="time" value="' + nowHM() + '"') + auto('d_by', 'Performed by') + auto('d_gpd', 'Permitted gallons per day') + '<div id="dv_last"></div><div id="dv_days"></div></div>' };
-    var meters = { t: 'Flow meter', id: 'cdmet', o: true, b: '<div class="two"><div><label for="m_fl">Today\'s flow meter reading</label><div id="dv_fl"></div></div>' + auto('d_last', 'Last visit flow meter reading') + auto('d_used', 'Gallons pumped since last visit') + auto('d_avg', 'Calculated average gallons per day') + '</div><p class="sm" id="d_pct"></p>' };
+    var meters = { t: 'Flow meter', id: 'cdmet', o: true, b: how('meter') + '<div class="two"><div><label for="m_fl">Today\'s flow meter reading</label><div id="dv_fl"></div></div>' + auto('d_last', 'Last visit flow meter reading') + auto('d_used', 'Gallons pumped since last visit') + auto('d_avg', 'Calculated average gallons per day') + '</div><p class="sm" id="d_pct"></p>' };
     var pre = { t: 'Pretreatment (if present)', id: 'cdpre', b: fld('d_ptt', 'Pretreatment type (leave blank if none)', 'maxlength="80"') + '<div id="d_ptb" hidden>' + dtri('pt_dose') + dtri('pt_alarm') + '</div>' };
     var hidden = function (x) { return '<div hidden>' + x + '</div>'; };
     var septic = { t: E(sys.septic_name || 'Septic tank'), id: 'c2', o: true, b: '<div class="three">' + fld('i_sl', 'Sludge (in)', dec) + fld('i_sc', 'Scum (in)', dec) + fld('d_sdep', 'Total depth (in)', dec) + '</div>' + pickPump('i_spn', 'Needs pumping, or O.K. for now') + dtri('st_infil') + dtri('sf_checked') + dtri('sf_cleaned') +
@@ -123,19 +136,23 @@
     var extraSeptic = (sys.tanks || []).filter(function (t) { return t.kind === 'septic'; }).map(function (t) { return { t: E(t.name || 'Septic tank'), id: 'cx_' + t.id, o: true, b: tankBody(t, true) }; });
     var pump = { t: E(sys.pump_name || 'Pump tank'), id: 'c3', o: true, b: '<div class="two">' + fld('i_psl', 'Sludge (in)', dec) + fld('d_pdep', 'Total depth (in)', dec) + '</div>' + pickPump('i_ppn', 'Needs pumping, or O.K. for now') + dtri('pt_infil') +
       hidden(checklist(OWI.SECTIONS[1]) + fld('i_psc', 'Scum (in)', dec) + fld('i_ppd', 'Date of last pumpout', 'type="date"')) };
-    var disp = { t: 'Drip dispersal', id: 'cddisp', o: true, b: '<div class="two">' + auto('d_zn', 'Number of field zones') + auto('d_telq', 'Telemetry required?') + '</div>' + dtri('hw_alarm') + dtri('telem') + dtri('nv_flow') + dtri('sol') +
-      '<div class="two">' + fld('d_nr', 'Solenoid valves not responding', 'maxlength="60" placeholder="Zone numbers"') + fld('d_coil', 'Malfunctioning coils replaced', 'maxlength="60" placeholder="Zone numbers"') + '</div>' + dtri('autoclean') +
-      dtri('manual') };
+    var disp = { t: 'Drip dispersal', id: 'cddisp', o: true, b: '<div class="two">' + auto('d_zn', 'Number of field zones') + auto('d_telq', 'Telemetry required?') + '</div>' + dtri('nv_flow') + how('nv') + dtri('sol') + how('sol') +
+      '<div class="two">' + fld('d_nr', 'Solenoid valves not responding', 'maxlength="60" placeholder="Zone numbers"') + fld('d_coil', 'Malfunctioning coils replaced', 'maxlength="60" placeholder="Zone numbers"') + '</div>' + dtri('hw_alarm') + how('alarm') + dtri('telem') + dtri('autoclean') +
+      dtri('manual') + how('filt') };
     var dis = { t: 'Disinfection (if present)', id: 'cddis', b: '<label for="d_dis">Disinfection system</label><select id="d_dis"><option value="none">None</option><option value="uv">U.V.</option><option value="chlorine">Chlorine</option></select><div id="d_uv" hidden>' + dtri('uv_ok') + fld('d_rep', 'Any items replaced?', 'maxlength="120"') + '</div><div id="d_cl" hidden>' + dtri('tabs') + '</div>' };
     var area = { t: 'Effluent application area', id: 'cdarea', o: true, b: dtri('veg') + dtri('wet') };
     var notes = { t: 'Notes and PLC data', id: 'cdnote', o: true, b: '<label for="d_notes">Notes, observations, or comments upon the system (data from the PLC if available)</label><textarea id="d_notes" maxlength="1500"></textarea>' };
+    if (by.czf) by.czf.b = how('zone') + by.czf.b; if (by.c8) by.c8.b = how('close') + by.c8.b;
+    var steps = '<div class="vsteps" id="vsteps"><b>Site visit order</b> (tap a step to jump to it)<ol>' + STEPS.map(function (x) { return '<li><a data-jump="' + x[0] + '">' + x[1] + '</a>' + x[2] + '</li>'; }).join('') + '</ol></div>';
     var shown = [visit, meters, pre, septic].concat(extraSeptic).concat([pump, disp, dis, by.czf, area, notes, by.c8]).filter(Boolean);
     // everything else stays on the page, hidden, so its fields keep working (and hold the system's saved numbers)
     var rest = SEC.filter(function (x) { return ['c2', 'c3', 'czf', 'c8'].indexOf(x.id) < 0 && !(x.id.indexOf('cx_') === 0 && extraSeptic.some(function (e) { return e.id === x.id; })); });
-    return shown.map(secHtml).join('') + '<div hidden id="dhide">' + rest.map(function (x) { return '<div><span id="' + x.id + '"></span>' + x.b + '</div>'; }).join('') + '</div>';
+    return steps + shown.map(secHtml).join('') + '<div hidden id="dhide">' + rest.map(function (x) { return '<div><span id="' + x.id + '"></span>' + x.b + '</div>'; }).join('') + '</div>';
   }
   // on the drip form, a few fields built in the hidden standard sections move into place
-  function dripPlace() { [['i_date', 'dv_date'], ['a_last', 'dv_last'], ['a_days', 'dv_days']].forEach(function (q) { var e = $(q[0]), to = $(q[1]); if (e && to) to.replaceWith(e.parentNode); }); var fl = $('m_fl'), sl = $('dv_fl'); if (fl && sl) { sl.replaceWith(fl); fl.removeAttribute('aria-label'); } }
+  function dripPlace() {
+    var vs = $('vsteps'); if (vs) vs.addEventListener('click', function (e) { var a = e.target.closest('[data-jump]'); if (!a) return; var t = $(a.getAttribute('data-jump')); if (!t) return; var sec = t.closest('details.fcard'); if (sec) sec.open = true; t.open = true; t.scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+    document.querySelectorAll('#inf details.how').forEach(function (d) { d.addEventListener('toggle', function () { var h = howHid(); if (d.open) delete h[d.getAttribute('data-how')]; else h[d.getAttribute('data-how')] = 1; try { localStorage.setItem('ow_how_hide', JSON.stringify(h)); } catch (e) {} }); }); [['i_date', 'dv_date'], ['a_last', 'dv_last'], ['a_days', 'dv_days']].forEach(function (q) { var e = $(q[0]), to = $(q[1]); if (e && to) to.replaceWith(e.parentNode); }); var fl = $('m_fl'), sl = $('dv_fl'); if (fl && sl) { sl.replaceWith(fl); fl.removeAttribute('aria-label'); } }
   function dripZoneBody(sys, prev) {
     var zs = (sys.laterals && sys.laterals.length ? sys.laterals : [{}, {}, {}]), pz = (prev && prev.zflush) || [];
     var cell = function (id, lbl, ph) { return '<td><input id="' + id + '" ' + dec + ' aria-label="' + lbl + '"' + (ph != null ? ' placeholder="' + E(ph) + '"' : '') + ' style="min-width:54px"></td>'; };
