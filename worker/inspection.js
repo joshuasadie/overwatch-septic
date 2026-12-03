@@ -46,8 +46,8 @@ export async function saveSystem(env, who, c, b) {
 }
 
 // the newest earlier inspection: the "last time" column and the per-day meter math start from it
-async function previous(env, cid, date) {
-  const r = await env.DB.prepare("SELECT r.visit_date, i.data FROM reports r JOIN inspections i ON i.report_id = r.id WHERE r.customer_id = ? AND r.visit_date < ? ORDER BY r.visit_date DESC, r.created_at DESC LIMIT 1").bind(cid, date).first();
+async function previous(env, cid, date, skip) {
+  const r = await env.DB.prepare("SELECT r.visit_date, i.data FROM reports r JOIN inspections i ON i.report_id = r.id WHERE r.customer_id = ? AND r.visit_date < ? AND r.id != ? ORDER BY r.visit_date DESC, r.created_at DESC LIMIT 1").bind(cid, date, skip || '').first();
   if (!r) return null;
   const d = jparse(r.data, {});
   return { date: r.visit_date, et: d.meters && d.meters.et, events: d.meters && d.meters.events, flow: d.meters && d.meters.flow, turnups: (d.laterals || []).map(l => l.turnup), septic_pumped: d.septic && d.septic.pumped, zflush: d.zflush ? d.zflush.zones.map(z => ({ n: z.n, in_psi: z.in_psi, out_psi: z.out_psi, flush: z.flush })) : [] };
@@ -66,13 +66,21 @@ export async function createInspection(env, who, c, b) {
   const cid = /^[a-z0-9-]{8,64}$/.test(String(b.client_id || '')) ? String(b.client_id) : '';
   const done = async () => cid ? await env.DB.prepare('SELECT report_id FROM client_saves WHERE client_id = ?').bind(cid).first() : null;
   let had = await done(); if (had) return { ok: true, id: had.report_id, again: true };
+  // editing a saved report: only while it waits for your OK (not approved, not invoiced, nothing sent)
+  const editId = /^[a-f0-9]{20}$/.test(String(b.report_id || '')) ? String(b.report_id) : '';
+  if (b.report_id && !editId) return { error: 'Not found.', status: 404 };
+  if (editId) {
+    const r = await env.DB.prepare("SELECT r.id FROM reports r JOIN report_state s ON s.report_id = r.id WHERE r.id = ? AND r.customer_id = ? AND r.kind = 'inspection' AND s.released_at = ''").bind(editId, c.id).first();
+    if (!r) return { error: 'This report was already approved and sent, so it can no longer be changed.', status: 409 };
+    if (await env.DB.prepare("SELECT 1 AS x FROM invoices WHERE kind = 'visit' AND ref_id = ?").bind(editId).first()) return { error: 'This report was already approved and invoiced, so it can no longer be changed.', status: 409 };
+  }
   const stored = await env.DB.prepare('SELECT data FROM systems WHERE customer_id = ?').bind(c.id).first(), b0 = b.system || {};
   if (stored) b0.laterals = keepZoneData(b0.laterals, (jparse(stored.data, {}).laterals));
   const sys = cleanSystem(b0), d = OWI.sanitize(b.data, sys), op = operatorOf(env);
   if (!op.cert) return { error: 'The operator certificate number is not set up.', status: 500 };
   if (d.septic.sludge !== null && d.liquid_depth && d.septic.sludge > d.liquid_depth) return { error: 'Sludge depth is deeper than the liquid depth. Please check both numbers.' };
   if (d.flow.on !== null && d.flow.off !== null && d.flow.on < d.flow.off) return { error: 'The pump-on water level should be higher than the pump-off level. Please check the flow test.' };
-  const prev = await previous(env, c.id, date);
+  const prev = await previous(env, c.id, date, editId);
   if (d.zflush) for (const z of d.zflush.zones) { const p = ((prev && prev.zflush) || []).find(x => x.n === z.n) || {}; z.last_in = p.in_psi ?? null; z.last_out = p.out_psi ?? null; z.last_flush = p.flush ?? null; }
   const g = OWI.gpi(d.tank_shape, d.tank_a, d.tank_b); if (g !== null) { d.gpi = g; d.flow.gpi = g; sys.gpi = g; }
   const cx = { design_flow: sys.design_flow, design_pdr: d.flow.design_pdr, dose: d.flow.dose, prev, date };
@@ -93,7 +101,17 @@ export async function createInspection(env, who, c, b) {
   // the first flush-test reading on each zone becomes its baseline, kept on the system
   if (d.zflush) for (const z of d.zflush.zones) { const L = sys.laterals[z.n - 1]; if (L && L.base_in == null && z.in_psi != null) { L.base_in = z.in_psi; L.base_out = z.out_psi; L.base_flush = z.flush; } }
   d.operator = op; sys.tank_shape = d.tank_shape; sys.tank_a = d.tank_a; sys.tank_b = d.tank_b;
-  const rid = id(), now = new Date().toISOString();
+  const now = new Date().toISOString();
+  if (editId) {
+    await env.DB.batch([
+      env.DB.prepare('UPDATE reports SET visit_date = ?, readings = ?, checks = ?, notes = ? WHERE id = ?').bind(date, JSON.stringify(OWI.readings(d, calc)), JSON.stringify(OWI.rollup(d, calc)), d.recs.slice(0, 2000), editId),
+      env.DB.prepare('UPDATE inspections SET data = ?, calc = ? WHERE report_id = ?').bind(JSON.stringify(d), JSON.stringify(calc), editId),
+      env.DB.prepare('INSERT INTO systems (customer_id, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(customer_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at').bind(c.id, JSON.stringify(sys), now),
+      env.DB.prepare('INSERT INTO audit (at, who, action, target, detail) VALUES (?, ?, ?, ?, ?)').bind(now, who, 'inspection-edited', editId, c.name)
+    ]);
+    return { ok: true, id: editId, edited: true };
+  }
+  const rid = id();
   const tx = [
     env.DB.prepare('INSERT INTO reports (id, customer_id, visit_date, kind, readings, checks, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(rid, c.id, date, 'inspection', JSON.stringify(OWI.readings(d, calc)), JSON.stringify(OWI.rollup(d, calc)), d.recs.slice(0, 2000), now, who),
     env.DB.prepare('INSERT INTO inspections (report_id, data, calc, photos) VALUES (?, ?, ?, 0)').bind(rid, JSON.stringify(d), JSON.stringify(calc)),

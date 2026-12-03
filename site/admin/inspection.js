@@ -1,7 +1,7 @@
 /* Admin: the inspection report form (modeled on the certified operator maintenance/monitoring report) and the report previews. */
 (function () {
   var $ = OW.$, E = OW.esc, A = window.OWA, OWI = window.OWI;
-  var D = null, ctx = null, draftKey = '', timer = null, photos = [], secN = 0;
+  var D = null, ctx = null, draftKey = '', timer = null, photos = [], secN = 0, EDIT = null;
 
   var tri = function (s, k) { return '<span class="tri" data-s="' + s + '" data-i="' + k + '"><button type="button" data-v="yes" aria-pressed="false">Yes</button><button type="button" data-v="no" aria-pressed="false">No</button><button type="button" data-v="na" aria-pressed="false">N/A</button></span>'; };
   var fld = function (id, label, extra, cls) { return '<div><label for="' + id + '">' + label + '</label><input id="' + id + '" ' + (extra || '') + (cls ? ' class="' + cls + '"' : '') + '></div>'; };
@@ -347,19 +347,60 @@
   }
   function thumbs() { $('pthumbs').innerHTML = photos.map(function (b, i) { return '<span class="pill">Photo ' + (i + 1) + ' (' + Math.round(b.size / 1024) + ' KB) <button type="button" class="x" data-px="' + i + '" aria-label="Remove photo ' + (i + 1) + '">x</button></span>'; }).join(''); }
 
-  A.inspect = function () {
-    D = A.S.d; draftKey = 'ow_insp_' + D.customer.id; photos = [];
-    $('panel').classList.add('wide'); $('panel').innerHTML = '<h2>New inspection</h2><p class="mute">Loading the system details...</p>'; $('panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    OW.api('/admin/api/system?customer_id=' + D.customer.id + '&date=' + today()).then(function (j) {
+  // rep: a saved report waiting for your OK, to edit it in place; nothing given: a new inspection
+  A.inspect = function (rep) {
+    D = A.S.d; EDIT = rep && rep.insp ? rep : null; draftKey = EDIT ? 'ow_insp_edit_' + EDIT.id : 'ow_insp_' + D.customer.id; photos = [];
+    $('panel').classList.add('wide'); $('panel').innerHTML = '<h2>' + (EDIT ? 'Edit inspection' : 'New inspection') + '</h2><p class="mute">Loading the system details...</p>'; $('panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    OW.api('/admin/api/system?customer_id=' + D.customer.id + '&date=' + (EDIT ? EDIT.visit_date : today())).then(function (j) {
       if (!j.ok) return A.fail(j);
       ctx = { prev: j.prev, sys: j.system || {}, first: j.first || '' };
       $('panel').innerHTML = build(j.system, j.prev); dripPlace();
       OWI.WORDS.forEach(function (w) { $('w_s_' + w.k).value = w.d; setWord(w.k); });
+      if (EDIT) editMode();
       var raw = ''; try { raw = localStorage.getItem(draftKey) || ''; } catch (e) {}
-      if (raw) { try { var dr = JSON.parse(raw); restore(dr.form); OW.toast('Restored your unsaved draft.'); } catch (e) {} }
+      if (raw) { try { var dr = JSON.parse(raw); restore(dr.form); OW.toast(EDIT ? 'Restored your unsaved changes to this report.' : 'Restored your unsaved draft.'); } catch (e) {} }
       recalc(); wire();
     });
   };
+  // editing: say which report this is, fill in what was saved, and save back to the same report
+  function editMode() {
+    var c = D.customer, n = EDIT.insp.photos || 0;
+    $('panel').querySelector('h2').textContent = 'Edit inspection';
+    $('panel').querySelector('h2').insertAdjacentHTML('afterend', '<div class="vsteps" style="margin:0 0 8px"><b>Editing the ' + E(OW.date(EDIT.visit_date)) + ' report</b> for ' + E(c.name) + ', ' + E(c.address) + '. Everything you saved is filled in. Nothing is sent until you approve it.</div>');
+    fill(EDIT.insp.data, EDIT.visit_date);
+    var sb = $('inf').querySelector('button[type=submit]'); sb.textContent = 'Save changes'; var cl = $('clearDraft'); cl.textContent = 'Cancel'; cl.id = 'cancelEdit';
+    if (n) $('pthumbs').insertAdjacentHTML('beforebegin', '<p class="mute sm" id="psaved">' + n + ' photo' + (n === 1 ? '' : 's') + ' already saved with this report. Add up to ' + (8 - n) + ' more.</p>');
+  }
+  function fill(d, date) {
+    var sv = function (id, v) { var e = $(id); if (e && v !== null && v !== undefined) e.value = v; }, tch = function (id) { var e = $(id); if (e) e.dataset.touched = 1; };
+    var tri = function (sct, k, v) { var t = document.querySelector('.tri[data-s="' + sct + '"][data-i="' + k + '"]'); if (t && v) pressTri(t, v); };
+    sv('i_date', date); sv('i_type', d.inspect_type);
+    Object.keys(d.checks || {}).forEach(function (k) { Object.keys(d.checks[k]).forEach(function (i) { tri(k, i, d.checks[k][i]); }); });
+    var se = d.septic || {}, pu = d.pump || {};
+    sv('i_sc', se.scum); sv('i_sl', se.sludge); sv('i_spd', se.pumped); sv('i_spn', se.pump_needed); tch('i_spn');
+    sv('i_psc', pu.scum); sv('i_psl', pu.sludge); sv('i_ppd', pu.pumped); sv('i_ppn', pu.pump_needed); tch('i_ppn');
+    var fl = d.floats || {}; sv('i_fa', fl.alarm); sv('i_fon', fl.on); sv('i_foff', fl.off); sv('i_ft', fl.timed); sv('f_amps', d.amps);
+    (d.laterals || []).forEach(function (l, i) { while (document.querySelectorAll('#latb tr').length <= i) addLat(); sv('lat_len_' + i, l.length); sv('lat_des_' + i, l.design); sv('lat_tu_' + i, l.turnup); sv('lat_last_' + i, l.last); sv('lat_base_' + i, l.baseline); sv('lat_left_' + i, l.left); sv('lat_adj_' + i, l.adjusted); });
+    var f = d.flow || {}; sv('f_off', f.off); sv('f_on', f.on); sv('f_min', f.min);
+    var m = d.meters || {}; sv('m_et', m.et); sv('m_ev', m.events); sv('m_fl', m.flow); sv('m_f7', m.flow7); sv('m_f30', m.flow30);
+    OWI.WORDS.forEach(function (w) { var x = (d.words || {})[w.k]; if (!x) return; sv('w_s_' + w.k, x.i); setWord(w.k); $('w_s_' + w.k).dataset.touched = 1; if (x.t) $('w_t_' + w.k).value = x.t; });
+    var td = d.todo || {}, jobs = td.jobs || []; if (jobs.length) { $('job_on').checked = true; sv('job_s', jobs[0]); jobs.slice(1).forEach(function (j) { addJob(j); }); }
+    (td.ticks || []).forEach(function (i) { var c = document.querySelector('.tick[data-i="' + i + '"]'); if (c) c.checked = true; }); sv('t_extra', td.extra);
+    sv('i_recs', d.recs); sv('i_com', d.comments); sv('i_status', d.status); tch('i_status'); sv('i_next', d.next_due); if (d.fee != null) sv('i_amt', d.fee);
+    Object.keys(d.tanks || {}).forEach(function (id) { var t = d.tanks[id], P = 'x_' + id + '_', fz = t.floats || {}, fw = t.flow || {};
+      Object.keys(t.checks || {}).forEach(function (k) { tri('t_' + id, k, t.checks[k]); });
+      sv(P + 'sc', t.scum); sv(P + 'sl', t.sludge); sv(P + 'td', t.total_depth); sv(P + 'pd', t.pumped); sv(P + 'pn', t.pump_needed); tch(P + 'pn'); sv(P + 'amps', t.amps);
+      sv(P + 'fa', fz.alarm); sv(P + 'fon', fz.on); sv(P + 'foff', fz.off); sv(P + 'ft', fz.timed); sv(P + 'off', fw.off); sv(P + 'on', fw.on); sv(P + 'min', fw.min); });
+    Object.keys(d.cards || {}).forEach(function (id) { var box = document.querySelector('.kcard[data-card="' + id + '"]'); if (!box) return;
+      (d.cards[id].rows || []).forEach(function (r, i) { if (i >= box.querySelectorAll('.item').length) addCardRow(id, r.l); var it = box.querySelectorAll('.item')[i], t = it && it.querySelector('.tri'); if (t && r.a) pressTri(t, r.a); }); });
+    var mf = d.malfunction || {}; if ($('mf_on')) { $('mf_on').checked = !!mf.found; sv('mf_note', mf.notified); }
+    var zf = d.zflush; if (zf) { if ($('zf_filt')) $('zf_filt').checked = !!zf.filters; if ($('zf_valv')) $('zf_valv').checked = !!zf.valves; sv('zf_note', zf.notes);
+      (zf.zones || []).forEach(function (z) { var i = z.n - 1; sv('zf_dose_' + i, z.dose); sv('zf_fl_' + i, z.flush); sv('zf_in_' + i, z.in_psi); sv('zf_out_' + i, z.out_psi); sv('zf_etm_' + i, z.etm); sv('zf_cyc_' + i, z.cycles); }); }
+    var dr = d.drip; if (dr && $('d_arr')) {
+      sv('d_arr', dr.arrival); sv('d_ptt', dr.pt_type); sv('d_sdep', dr.septic_depth); sv('d_pdep', dr.pump_depth); sv('d_nr', dr.not_resp); sv('d_coil', dr.coils); sv('d_dis', dr.disinf); sv('d_rep', dr.replaced); sv('d_notes', dr.notes);
+      Object.keys(dr.yn || {}).forEach(function (k) { tri('drip', k, dr.yn[k]); });
+      if (dr.sand) { $('d_sand').checked = true; sv('zf_dose_s', dr.sand.dose); sv('zf_fl_s', dr.sand.flush); sv('zf_etm_s', dr.sand.etm); sv('zf_cyc_s', dr.sand.cycles); } }
+  }
   function wire() {
     var f = $('inf');
     f.addEventListener('input', function (e) { recalc(); save(); });
@@ -373,9 +414,10 @@
       if (e.target.id === 'addLat') { addLat(); save(); } if (e.target.id === 'addJob') { addJob(); save(); }
       var px = e.target.closest('[data-px]'); if (px) { photos.splice(Number(px.getAttribute('data-px')), 1); thumbs(); }
       if (e.target.id === 'clearDraft' && confirm('Clear everything you entered on this form?')) { try { localStorage.removeItem(draftKey); } catch (x) {} A.inspect(); }
+      if (e.target.id === 'cancelEdit' && confirm('Leave without saving your changes? The report stays as it was.')) { try { localStorage.removeItem(draftKey); } catch (x) {} EDIT = null; A.refresh(); }
     });
     $('i_photos').addEventListener('change', function (e) {
-      var files = [].slice.call(e.target.files), left = 8 - photos.length; e.target.value = '';
+      var files = [].slice.call(e.target.files), left = 8 - (EDIT ? EDIT.insp.photos || 0 : 0) - photos.length; e.target.value = '';
       files.slice(0, Math.max(0, left)).reduce(function (p, file) { return p.then(function () { return shrink(file).then(function (b) { if (b.size > 2.5 * 1024 * 1024) OW.toast('One photo was too large to use.'); else photos.push(b); }).catch(function () { OW.toast('One photo could not be read.'); }); }); }, Promise.resolve()).then(thumbs);
     });
     f.addEventListener('submit', function (e) {
@@ -384,9 +426,11 @@
       if (!val('i_date')) { m.className = 'msg err'; m.textContent = 'Please choose the date of inspection.'; return; }
       // written to this phone first (the outbox), then sent. With no signal it waits there and sends later.
       var btn = f.querySelector('button[type=submit]'); btn.disabled = true; clearTimeout(timer); save();
-      OWQ.add('inspection', { customer_id: D.customer.id, visit_date: val('i_date'), data: d, system: system(), photos: photos.slice() }, 'Inspection, ' + D.customer.name + ', ' + OW.date(val('i_date'))).then(function (o) {
+      var job = { customer_id: D.customer.id, visit_date: val('i_date'), data: d, system: system(), photos: photos.slice() }, ed = EDIT;
+      if (ed) { job.report_id = ed.id; job.rid = ''; job.base = ed.insp.photos || 0; }
+      OWQ.add('inspection', job, (ed ? 'Changes to the inspection, ' : 'Inspection, ') + D.customer.name + ', ' + OW.date(val('i_date'))).then(function (o) {
         btn.disabled = false; A.LS.set('ow_visit', amt);
-        if (o.result === 'sent') { m.textContent = ''; OW.toast('Saved for review. Nothing was sent. Press Review and send on the report when it is ready.'); A.refresh(); return; }
+        if (o.result === 'sent') { m.textContent = ''; if (ed) { try { localStorage.removeItem(draftKey); } catch (x) {} EDIT = null; } OW.toast(ed ? 'Changes saved. Nothing was sent. The report still waits for your OK.' : 'Saved for review. Nothing was sent. Press Review and send on the report when it is ready.'); A.refresh(); return; }
         if (o.result === 'error') { m.className = 'msg err'; m.textContent = o.item.error + ' Fix it here and save again.'; return OWQ.discard(o.item.id); }
         if (o.result === 'nostore') { m.className = 'msg err'; m.textContent = 'This phone would not store the report (private browsing or storage turned off), and it could not be sent. Your form is still here.'; return; }
         m.className = 'msg'; m.textContent = 'Saved on this phone. ' + (OWQ.WHY[o.result] || 'It will send when it can.') + ' Tap the status at the top to see it.';

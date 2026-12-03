@@ -43,10 +43,10 @@
 
   // an inspection: the form, then its photos one at a time. Each step is remembered, so a resend picks up where it stopped.
   handlers.inspection = function (x) {
-    var step = x.rid ? Promise.resolve() : send('/admin/api/inspection', { client_id: x.id, customer_id: x.customer_id, visit_date: x.visit_date, data: x.data, system: x.system }).then(function (j) { x.rid = j.id; return put(x); });
+    var step = x.rid ? Promise.resolve() : send('/admin/api/inspection', { client_id: x.report_id ? '' : x.id, report_id: x.report_id || undefined, customer_id: x.customer_id, visit_date: x.visit_date, data: x.data, system: x.system }).then(function (j) { x.rid = j.id; return put(x); });
     return step.then(function next() {
       if (x.photosDone >= x.photos.length) return;
-      return send('/admin/api/reports/' + x.rid + '/photo?n=' + (x.photosDone + 1), x.photos[x.photosDone], 'image/jpeg').then(function () { x.photosDone++; return put(x).then(next); });
+      return send('/admin/api/reports/' + x.rid + '/photo?n=' + ((x.base || 0) + x.photosDone + 1), x.photos[x.photosDone], 'image/jpeg').then(function () { x.photosDone++; return put(x).then(next); });
     });
   };
 
