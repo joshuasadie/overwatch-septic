@@ -262,6 +262,16 @@ ok(/<th>Field Zone 2<\/th><td><b>4\.6 \(low\)<\/b><\/td>/.test(dc) && /1,402/.te
   ok(/Supplemental Report Form/.test(sc) && !/CERTIFIED OPERATOR MAINTENANCE/.test(sc) && !/psi|PSI/.test(sc) && /Total Depth: <span class="dv">62 in/.test(sc) && /Septic tank 2: Sludge: <span class="dv">6 in/.test(sc) && /Needs pumping/.test(sc) && /Status of system/.test(sc), 'county copy is only the drip form, with no psi and the second septic tank');
   const sh = OWI0.homeHtml({ visit_date: '2027-12-01', insp: sr.insp }, cu, zd.operator);
   ok(/Repair the telemetry unit/.test(sh) && /Supplemental Report Form/.test(sh) && !/What we checked/.test(sh), 'owner copy: status, recommendations, then the drip form');
+  // editing a report while it waits for your OK: same report, new numbers; locked once sent
+  const before = (await DB.prepare('SELECT COUNT(*) AS n FROM reports WHERE customer_id = ?').bind(wid).first()).n;
+  const ed = await J(await adm('/admin/api/inspection', { report_id: sp.id, customer_id: wid, visit_date: '2027-12-02', data: { ...sr.insp.data, recs: 'Repair the telemetry unit and clean the filters.', meters: { flow: 512000 } }, system: dsys2 }));
+  const after = (await DB.prepare('SELECT COUNT(*) AS n FROM reports WHERE customer_id = ?').bind(wid).first()).n;
+  const er = (await J(await adm('/admin/api/customer/' + wid))).reports.find(x => x.id === sp.id);
+  ok(ed.ok && ed.id === sp.id && ed.edited && after === before && er.visit_date === '2027-12-02' && /clean the filters/.test(er.insp.data.recs) && er.insp.data.meters.flow === 512000 && er.insp.calc.flow_used === 512000 - 503842, 'a report waiting for review is edited in place, and its numbers are worked out again');
+  await DB.prepare("UPDATE report_state SET released_at = '2027-12-05T00:00:00Z' WHERE report_id = ?").bind(sp.id).run();
+  const lk = await J(await adm('/admin/api/inspection', { report_id: sp.id, customer_id: wid, visit_date: '2027-12-02', data: sr.insp.data, system: dsys2 }));
+  ok(!lk.ok && /already approved/.test(lk.error), 'a sent report can no longer be edited');
+  await DB.prepare('DELETE FROM reports WHERE id = ?').bind(sp.id).run();
   await adm('/admin/api/system', { customer_id: wid, system: dsys });
 }
 ok(!/Supplemental Report Form/.test(OWI0.countyHtml({ visit_date: '2027-01-10', insp: j.reports.find(x => x.visit_date === '2027-05-01').insp }, { name: 'S', address: 'x' }, zd.operator)), 'a report without the drip form does not get the drip page');
