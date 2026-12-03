@@ -252,6 +252,18 @@ const dc = OWI0.countyHtml({ visit_date: '2027-11-01', insp: zr.insp }, { name: 
 ok(/Supplemental Report Form/.test(dc) && /For Wastewater Drip System/.test(dc) && /Arrival Time: <span class="dv">4:30 PM/.test(dc) && /Permitted Gallons Per Day: <span class="dv">1,500/.test(dc), 'county copy adds the drip form with the header filled in');
 ok(/Last Visit Flow Meter Reading: <span class="dv">347,500/.test(dc) && /Calculated Avg. GPD: <span class="dv">850/.test(dc) && /Is Automatic Filter Cleaning Satisfactory: <span class="dv">No/.test(dc) && /Light Burning O.K.: <span class="dv">Yes/.test(dc) && /Infiltration Signs: <span class="dv">No/.test(dc), 'meter and yes/no lines on the drip form');
 ok(/<th>Field Zone 2<\/th><td><b>4\.6 \(low\)<\/b><\/td>/.test(dc) && /1,402/.test(dc) && /Discs cleaned/.test(dc) && /CERTIFIED OPERATOR MAINTENANCE\/MONITORING REPORT/.test(dc), 'zone table flags low rates; the standard report is still there');
+// the simplified drip form: only the supplemental form, no psi, a second septic tank, total depths
+{ const dsys2 = { ...dsys, tanks: [{ id: 'st2', kind: 'septic', name: 'Septic tank 2' }] };
+  await adm('/admin/api/system', { customer_id: wid, system: dsys2 });
+  const sp = await J(await adm('/admin/api/inspection', { customer_id: wid, visit_date: '2027-12-01', data: form({ meters: { flow: 510000 }, septic: { sludge: 14, scum: 3, pump_needed: 'No' }, tanks: { st2: { sludge: 6, scum: 1, total_depth: 60, pump_needed: 'Yes' } }, recs: 'Repair the telemetry unit.', drip: { ...drip, simple: true, septic_depth: 62, yn: { ...drip.yn, telem: 'no' } }, zflush: { zones: [{ dose: 6.1, flush: 6.0, etm: 1500, cycles: 3200 }, { dose: 6.0, flush: 6.1, etm: 1490, cycles: 3190 }] } }), system: dsys2 }));
+  const jj = await J(await adm('/admin/api/customer/' + wid)), sr = jj.reports.find(x => x.id === sp.id), cu = { name: 'Sean Wilkins', address: '1718 Charlie Brooks Rd', county: 'Chatham' };
+  ok(sp.ok && sr.insp.data.drip.simple === true && sr.insp.data.drip.septic_depth === 62 && sr.insp.data.tanks.st2.total_depth === 60, 'simplified drip form saves total depths and its flag');
+  const sc = OWI0.countyHtml({ visit_date: '2027-12-01', insp: sr.insp }, cu, zd.operator);
+  ok(/Supplemental Report Form/.test(sc) && !/CERTIFIED OPERATOR MAINTENANCE/.test(sc) && !/psi|PSI/.test(sc) && /Total Depth: <span class="dv">62 in/.test(sc) && /Septic tank 2: Sludge: <span class="dv">6 in/.test(sc) && /Needs pumping/.test(sc) && /Status of system/.test(sc), 'county copy is only the drip form, with no psi and the second septic tank');
+  const sh = OWI0.homeHtml({ visit_date: '2027-12-01', insp: sr.insp }, cu, zd.operator);
+  ok(/Repair the telemetry unit/.test(sh) && /Supplemental Report Form/.test(sh) && !/What we checked/.test(sh), 'owner copy: status, recommendations, then the drip form');
+  await adm('/admin/api/system', { customer_id: wid, system: dsys });
+}
 ok(!/Supplemental Report Form/.test(OWI0.countyHtml({ visit_date: '2027-01-10', insp: j.reports.find(x => x.visit_date === '2027-05-01').insp }, { name: 'S', address: 'x' }, zd.operator)), 'a report without the drip form does not get the drip page');
 { const cid2 = cid;
 // the phone's outbox may send a save twice (the answer was lost): one report, and a photo stored once

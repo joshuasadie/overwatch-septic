@@ -258,6 +258,16 @@
     return layout(window.PDFLib, 'Your septic system check-up').then(function (L) {
       L.letterhead([op.name + ', certified operator', op.cert, OW.CONTACT.phone, OW.CONTACT.email, OW.CONTACT.site]);
       L.text('YOUR SEPTIC SYSTEM CHECK-UP', { bold: true, size: 16, center: true, after: 6 });
+      if (d.drip && d.drip.simple) {
+        L.text(cust.name + ', ' + cust.address + '. Checked ' + OW.date(rep.visit_date) + '.', { center: true, after: 8 });
+        L.text(ov[1], { bold: true, size: 13, after: 2 }); L.text(ov[2], { after: 6 });
+        L.text('WHAT YOU NEED TO DO', { bold: true, size: 13, after: 3 }); L.text(d.recs || 'Nothing needed right now. See you at your next check-up.', { indent: 10, after: 6 });
+        L.text('Next check-up due: ' + (d.next_due ? OW.date(d.next_due) : 'to be scheduled'), { bold: true });
+        L.gap(4); L.rule(); dripPdf(L, rep, cust, op, null, true);
+        var ch = Promise.resolve();
+        if (photos && photos.length) { ch = ch.then(function () { L.gap(4); L.text('Photos from the visit', { bold: true, size: 13 }); }); photos.forEach(function (b) { ch = ch.then(function () { return L.image(b); }); }); }
+        return ch.then(function () { return L.save(); });
+      }
       L.text(cust.name + ', ' + cust.address + '. Checked ' + OW.date(rep.visit_date) + '.', { center: true, after: 8 });
       var acts = OWI.actions(d, c);
       L.text('WHAT YOU NEED TO DO', { bold: true, size: 13, after: 3 });
@@ -292,10 +302,31 @@
       return chain.then(function () { L.gap(6); L.text(op.name + ', certified operator, certificate ' + op.cert + '. A technical copy of this report is filed with the county. Overwatch Septic, LLC provides inspection and maintenance. Repairs and pumping are done by licensed contractors.', { size: 9, italic: true }); return L.save(); });
     });
   };
+  // the drip supplemental form, in the paper form's order and wording
+  function dripPdf(L, rep, cust, op, sys, first) {
+    var d = rep.insp.data;
+    // the drip supplemental form on its own page, in the paper form's order and wording
+    if (!first) L.add(); L.text('Supplemental Report Form', { bold: true, size: 13, center: true, after: 1 }); L.text('For Wastewater Drip System', { size: 11, center: true, after: 8 });
+    var dc = Object.assign({}, cust, { design_flow: cust.design_flow != null ? cust.design_flow : sys && sys.design_flow });
+    OWI.dripBlocks(rep, dc, op).forEach(function (b) {
+      if (b.gap) L.gap(4);
+      if (b.p) L.text(b.p.map(function (q) { return q[0] + ': ' + (q[1] === '' || q[1] == null ? '____' : q[1]); }).join('  |  '), { size: 10, after: 2 });
+      else if (b.t) { L.gap(4); L.text(b.h, { bold: true, size: 10, after: 2 }); var rt = b.t[0].length === 5 ? [220, 330, 420, 490] : [190, 280, 370, 430, 490]; L.row(['Zone'].concat(b.t[0].slice(1)), { bold: true, size: 9, w0: 110, right: rt }); (b.t[1].length ? b.t[1] : [['Not measured'].concat(b.t[0].slice(1).map(function () { return ''; }))]).forEach(function (r) { L.row(r.map(function (x, i) { return i && !x ? '-' : x; }), { size: 9, w0: 110, right: rt }); }); }
+      else if (b.h) { L.gap(4); L.text(b.h, { bold: true, size: 10, after: 2 }); L.text(b.note || '-', { size: 10 }); }
+    });
+    L.gap(6); L.text('Certified Operator: ' + op.name + (op.cert ? ', ' + op.cert : '') + '. Overwatch Septic, LLC', { size: 10 });
+  }
   OW.inspCountyPdf = function (rep, cust, op, sys) {
     var d = rep.insp.data, c = rep.insp.calc, yn = { yes: 'Yes', no: 'No', na: 'N/A' };
     return layout(window.PDFLib, 'Certified operator maintenance/monitoring report').then(function (L) {
       L.letterhead([op.name + ', certified operator', op.cert, OW.CONTACT.phone, OW.CONTACT.email, OW.CONTACT.site]);
+      if (d.drip && d.drip.simple) {
+        dripPdf(L, rep, cust, op, sys, true);
+        L.gap(5); L.text('Status of system: ' + d.status + '.  Next inspection due: ' + (d.next_due ? OW.date(d.next_due) : '-'), { bold: true });
+        if (d.recs) L.text('Recommendations for owner: ' + d.recs);
+        if (rep.sent_owner) L.text('Copy sent to owner ' + OW.date(rep.sent_owner.slice(0, 10)) + '.', { size: 10 });
+        return L.save();
+      }
       L.text('CERTIFIED OPERATOR MAINTENANCE/MONITORING REPORT', { bold: true, size: 13, center: true, after: 8 });
       [['Owner', cust.name], ['Permit #', cust.permit], ['Location', cust.address + (cust.county ? '. ' + cust.county + ' County' : '')], ['System', ((sys && sys.sys_desc) || (cust.sys_type ? 'Type ' + cust.sys_type : '')) + (sys && sys.design_flow ? '. Design flow ' + sys.design_flow + ' gpd' : '')], ['Date of inspection', OW.date(rep.visit_date)], ['Last inspection', c.last ? OW.date(c.last) + ' (' + c.days + ' days earlier)' : '-'], ['Owner phone', cust.phone], ['Type of inspection', d.inspect_type], ['Operator (ORC)', op.name + ', ' + op.cert + ', Overwatch Septic, LLC, ' + OW.CONTACT.phone]].concat(permitLines(d)).forEach(function (p) { L.text(p[0] + ': ' + (p[1] || '-'), { size: 10, after: 1 }); });
       var X = OWI.extras(d, c), nmz = (d.sysinfo && d.sysinfo.names) || {}, zw = (d.sysinfo && d.sysinfo.zone_word) || 'Lateral';
@@ -329,18 +360,7 @@
       L.gap(5); L.text('Status of system: ' + d.status + '.  Next inspection due: ' + (d.next_due ? OW.date(d.next_due) : '-'), { bold: true });
       if (d.recs) L.text('Recommendations for owner: ' + d.recs);
       L.gap(4); L.text('Certified operator: ' + op.name + ', ' + op.cert + ', ' + OW.date(rep.visit_date) + '. Repairs and pumping are performed by licensed contractors.' + (rep.sent_owner ? ' Copy sent to owner ' + OW.date(rep.sent_owner.slice(0, 10)) + '.' : ''), { size: 9, italic: true });
-      if (d.drip) {
-        // the drip supplemental form on its own page, in the paper form's order and wording
-        L.add(); L.text('Supplemental Report Form', { bold: true, size: 13, center: true, after: 1 }); L.text('For Wastewater Drip System', { size: 11, center: true, after: 8 });
-        var dc = Object.assign({}, cust, { design_flow: cust.design_flow != null ? cust.design_flow : sys && sys.design_flow });
-        OWI.dripBlocks(rep, dc, op).forEach(function (b) {
-          if (b.gap) L.gap(4);
-          if (b.p) L.text(b.p.map(function (q) { return q[0] + ': ' + (q[1] === '' || q[1] == null ? '____' : q[1]); }).join('  |  '), { size: 10, after: 2 });
-          else if (b.t) { L.gap(4); L.text(b.h, { bold: true, size: 10, after: 2 }); var rt = [190, 280, 370, 430, 490]; L.row(['Zone'].concat(b.t[0].slice(1)), { bold: true, size: 9, w0: 110, right: rt }); (b.t[1].length ? b.t[1] : [['Not measured', '', '', '', '', '']]).forEach(function (r) { L.row(r.map(function (x, i) { return i && !x ? '-' : x; }), { size: 9, w0: 110, right: rt }); }); }
-          else if (b.h) { L.gap(4); L.text(b.h, { bold: true, size: 10, after: 2 }); L.text(b.note || '-', { size: 10 }); }
-        });
-        L.gap(6); L.text('Certified Operator: ' + op.name + (op.cert ? ', ' + op.cert : '') + '. Overwatch Septic, LLC', { size: 10 });
-      }
+      if (d.drip) dripPdf(L, rep, cust, op, sys);
       return L.save();
     });
   };
