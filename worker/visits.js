@@ -3,10 +3,10 @@
 // asked to turn off the pump to the drain field the next day so water builds up for the flow tests.
 // The day before, a short reminder. Scheduled with less notice, the first email goes at once, worded for the days left.
 // Changing the date re-times the emails; canceling tells them to turn the pump back on if they had been asked to turn it off.
-import { clean, sendMail } from './lib.js';
+import { clean, sendMail, siteOrigin } from './lib.js';
 import { etDate, addDays, daysBetween } from './billing.js';
 import { fmtPhone } from './inspection.js';
-import { DEFS, cfg, getEmails, render, timing } from './emails.js';
+import { DEFS, cfg, getEmails, render, timing, sampleVars } from './emails.js';
 
 const ID = /^[a-z0-9]{20}$/, DAY = /^\d{4}-\d{2}-\d{2}$/, SLOTS = ['', 'morning', 'afternoon'];
 const newId = () => [...crypto.getRandomValues(new Uint8Array(10))].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -37,6 +37,14 @@ export async function previewEmail(env, b, test, now = new Date()) {
   const k = String(b.k || ''); if (!DEFS.some(d => d.k === k)) return { error: 'Not found.', status: 404 };
   const saved = await getEmails(env), draft = { ...saved, [k]: { on: true, subject: b.subject, body: b.body, extra: b.extra, days: Number(b.days) || undefined } };
   const t = timing(draft), today = etDate(now);
+  const def = DEFS.find(x => x.k === k);
+  if (def.group !== 'Visits') {
+    const c0 = await env.DB.prepare("SELECT * FROM customers WHERE email != '' ORDER BY created_at DESC LIMIT 1").first();
+    const m0 = render({ ...draft, [k]: { ...draft[k], on: true } }, k, sampleVars(k, c0, env, siteOrigin(env)));
+    if (!test) return { ok: true, to: k.startsWith('bill_') ? 'Jack' : (c0 ? c0.name : 'Ann Home'), subject: m0.subject, text: m0.text };
+    if (!env.MAIL_TO) return { error: 'There is no email address set up to send a test to.' };
+    return (await sendMail(env, env.MAIL_TO, '[Test] ' + m0.subject, `This is a test of the "${def.title}" email, with sample details. It was sent only to you.\n\n----- What they would get -----\n\n${m0.text}`)) ? { ok: true, sent: env.MAIL_TO } : { error: 'The test email did not send.' };
+  }
   const c = await env.DB.prepare("SELECT c.* FROM visits v JOIN customers c ON c.id = v.customer_id WHERE v.status = 'scheduled' AND c.email != '' ORDER BY v.day LIMIT 1").first()
     || await env.DB.prepare("SELECT * FROM customers WHERE email != '' ORDER BY created_at DESC LIMIT 1").first() || { name: 'Ann Home', address: '100 Test Rd', email: '' };
   const d = k === 'visit_remind' ? t.remind : k === 'visit_first' || k === 'visit_plain' ? t.first : 5;

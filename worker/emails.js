@@ -4,6 +4,8 @@
 import { clean } from './lib.js';
 
 const VISIT_VARS = ['first name', 'address', 'visit date', 'visit day', 'visit date and time', 'turn off day', 'turn off when', 'your note', 'call me', 'your phone', 'first email days', 'moved', 'signature'];
+const INV_VARS = ['name', 'amount', 'what', 'pay link', 'notice date', 'after payment'];
+const BILL_VARS = ['name', 'invoice number', 'amount', 'for job', 'job in brackets', 'job dash', 'due', 'due status', 'pay online', 'pay by check', 'signature'];
 export const DEFS = [
   { k: 'visit_first', group: 'Visits', title: 'Pump-off request', days: { def: 2, min: 2, max: 14, label: 'days before the visit, with the morning run (about 7 AM)' },
     note: 'Sent when you tick "turn off the pump" on a visit. Scheduled with less notice, it goes right away.', vars: VISIT_VARS,
@@ -26,7 +28,40 @@ export const DEFS = [
     note: 'The pump paragraph only goes to customers who were asked to turn the pump off.',
     subject: 'Septic visit {visit date} canceled',
     body: "Hi {first name},\n\nMy visit on {visit date} is canceled.\n\n{pump back on}\n\nI'll be in touch to set a new date.\n\n{signature}",
-    extra: { k: 'pump back on', label: 'Pump paragraph', def: 'If you turned off the pump to your drain field, please turn it back on now (switch the H-O-A switch to AUTO, or turn its breaker back on).' } }
+    extra: { k: 'pump back on', label: 'Pump paragraph', def: 'If you turned off the pump to your drain field, please turn it back on now (switch the H-O-A switch to AUTO, or turn its breaker back on).' } },
+  // ---- invoices to customers (agreement and repair invoices). Their timing follows your agreement, so only the wording and on/off change here.
+  { k: 'inv_daily', group: 'Invoices', title: 'Invoice reminder (first week)', when: 'Once a day for the first week after billing, while unpaid', vars: INV_VARS,
+    note: 'To customers with an unpaid agreement, visit or repair invoice.',
+    subject: 'Reminder: your septic invoice ({amount})',
+    body: 'Hello {name},\n\nYour invoice of {amount} for the {what} has not been paid yet.\n{after payment}\n\nPay here: {pay link}\n\nIf you already paid, or have a question, reply to this email.\n\nOverwatch Septic, LLC' },
+  { k: 'inv_15', group: 'Invoices', title: '15-day reminder (agreement)', when: '15 days after billing, while unpaid', vars: INV_VARS,
+    note: 'For agreement and visit invoices. Your agreement sends a notice at 30 days, so this warns them first.',
+    subject: 'Your invoice is due on {notice date}',
+    body: 'Hello {name},\n\nYour invoice of {amount} for the {what} has not been paid. If it is still unpaid thirty days after billing, on {notice date}, we will send a written notice that your agreement may be terminated, with a copy to your county health department.\n\nPay here: {pay link}\n\nIf you already paid, or have a question, reply to this email.\n\nOverwatch Septic, LLC' },
+  { k: 'inv_15_repair', group: 'Invoices', title: '15-day reminder (repair)', when: '15 days after billing, while unpaid', vars: INV_VARS,
+    note: 'For repair invoices. No notice goes to the county for repair work.',
+    subject: 'Your invoice is past due ({amount})',
+    body: 'Hello {name},\n\nYour invoice of {amount} for the {what} has not been paid yet.\n\nPay here: {pay link}\n\nIf you already paid, or have a question, reply to this email.\n\nOverwatch Septic, LLC' },
+  { k: 'inv_notice', group: 'Invoices', title: 'Weekly reminder after the notice', when: 'Once a week after the notice of intent to terminate, until the end date', vars: INV_VARS.concat(['end date']),
+    subject: 'Reminder: agreement ends {end date}',
+    body: 'Hello {name},\n\nYour invoice of {amount} for the {what} is still unpaid. Your agreement will end on {end date} unless we receive payment before then.\n\nPay here: {pay link}\n\nIf you already paid, or have a question, reply to this email.\n\nOverwatch Septic, LLC' },
+  // ---- invoices you make for anyone (Jack and other contacts)
+  { k: 'bill_send', group: 'Invoices', title: 'Invoice to a contact', when: 'When you press Send on an invoice', fixed: true, vars: BILL_VARS,
+    note: 'The invoice PDF is attached. The pay-online and check lines only show when that way to pay is ticked on the invoice.',
+    subject: 'Invoice {invoice number} from Overwatch Septic{job dash}',
+    body: 'Hello {name},\n\nAttached is invoice {invoice number} for {amount}{for job}. {due}\n\n{pay online}\n\n{pay by check}\n\nIf you have any questions, reply to this email or call 919-525-1455.\n\nThank you,\n{signature}' },
+  { k: 'bill_remind', group: 'Invoices', title: 'Reminder to a contact', days: { def: 15, min: 5, max: 45, label: 'days after the invoice is sent, while unpaid', tail: 'after the invoice is sent' }, vars: BILL_VARS,
+    note: 'One reminder, with the PDF attached. Each invoice can also turn its reminder off.',
+    subject: 'Reminder: invoice {invoice number} ({amount})',
+    body: 'Hello {name},\n\nA friendly reminder that invoice {invoice number} for {amount}{job in brackets} {due status}. A copy is attached.\n\n{pay online}\n\n{pay by check}\n\nIf you have any questions, reply to this email or call 919-525-1455.\n\nThank you,\n{signature}' },
+  // ---- reports and agreements (these must reach the owner, so they cannot be turned off)
+  { k: 'report_owner', group: 'Reports', title: 'Report to the owner', when: 'When the report is released (or by day 25, if payment is still due)', fixed: true, vars: ['name', 'visit date', 'where', 'portal', 'payment due'],
+    note: 'For an inspection, the report itself follows this message in the email. The payment line only shows when the report goes out before payment.',
+    subject: 'Your septic inspection report, {visit date}',
+    body: 'Hello {name},\n\nYour report from the visit on {visit date} is {where}. Please keep a copy for your records. {portal}\n\n{payment due}\n\nOverwatch Septic, LLC' },
+  { k: 'agreement_ready', group: 'Reports', title: 'Signed agreement available', when: 'When the agreement fee is paid and cleared', fixed: true, vars: ['name', 'portal link'],
+    subject: 'Your signed agreement is available',
+    body: 'Hello {name},\n\nYour fully signed Inspection and Maintenance Agreement is now available. Sign in to your customer portal to read and download it:\n\n{portal link}\n\nOverwatch Septic, LLC' }
 ];
 const BY = Object.fromEntries(DEFS.map(d => [d.k, d]));
 
@@ -38,7 +73,7 @@ export async function getEmails(env) {
 // one email's settings, saved over the original
 export function cfg(saved, k) {
   const d = BY[k], s = (saved && saved[k]) || {};
-  const o = { on: s.on !== false, subject: s.subject || d.subject, body: s.body || d.body, extra: d.extra ? (s.extra || d.extra.def) : '' };
+  const o = { on: d.fixed ? true : s.on !== false, subject: s.subject || d.subject, body: s.body || d.body, extra: d.extra ? (s.extra || d.extra.def) : '' };
   if (d.days) o.days = Number.isInteger(s.days) ? s.days : d.days.def;
   if (d.same) o.days = cfg(saved, d.same).days;
   return o;
@@ -57,6 +92,7 @@ export function fill(text, vars) {
 export function render(saved, k, vars) {
   const c = cfg(saved, k); if (!c.on) return null;
   const v = { ...vars }; if (BY[k].extra) v[BY[k].extra.k] = vars.pump_off ? fill(c.extra, v) : '';
+  delete v.pump_off;
   return { subject: fill(c.subject, v).replace(/\s+/g, ' '), text: fill(c.body, v) };
 }
 
@@ -64,14 +100,14 @@ const days = n => n + (n === 1 ? ' day' : ' days');
 // what the admin page shows: each email, its timing and wording, and whether you changed it
 export async function listEmails(env) {
   const saved = await getEmails(env), t = timing(saved);
-  return { ok: true, emails: DEFS.map(d => { const c = cfg(saved, d.k); return { k: d.k, group: d.group, title: d.title, note: d.note || '', when: d.days ? days(d.k === 'visit_remind' ? t.remind : c.days) + ' before the visit' : d.same ? days(t.first) + ' before, when the pump stays on' : d.when, days: d.days || null, vars: d.vars, on: c.on, days_now: d.days ? c.days : null, subject: c.subject, body: c.body, extra: d.extra ? { label: d.extra.label, text: c.extra, def: d.extra.def } : null, orig: { subject: d.subject, body: d.body }, edited: !!(saved[d.k] && (saved[d.k].subject || saved[d.k].body || saved[d.k].extra || saved[d.k].days != null)) }; }) };
+  return { ok: true, emails: DEFS.map(d => { const c = cfg(saved, d.k); return { k: d.k, group: d.group, title: d.title, note: d.note || '', when: d.days ? days(d.k === 'visit_remind' ? t.remind : c.days) + ' ' + (d.days.tail || 'before the visit') : d.same ? days(t.first) + ' before, when the pump stays on' : d.when, fixed: !!d.fixed, days: d.days || null, vars: d.vars, on: c.on, days_now: d.days ? c.days : null, subject: c.subject, body: c.body, extra: d.extra ? { label: d.extra.label, text: c.extra, def: d.extra.def } : null, orig: { subject: d.subject, body: d.body }, edited: !!(saved[d.k] && (saved[d.k].subject || saved[d.k].body || saved[d.k].extra || saved[d.k].days != null)) }; }) };
 }
 export async function saveEmail(env, who, b) {
   const d = BY[String(b.k || '')]; if (!d) return { error: 'Not found.', status: 404 };
   const saved = await getEmails(env);
   if (b.reset) delete saved[d.k];
   else {
-    const o = { on: b.on !== false };
+    const o = { on: d.fixed ? true : b.on !== false };
     const subject = clean(b.subject, 200), body = String(b.body == null ? '' : b.body).replace(/\r/g, '').slice(0, 4000);
     if (!subject || !body.trim()) return { error: 'The subject and the message both need some words.' };
     const bad = (subject + body + (b.extra || '')).match(/\{([^}]*)\}/g)?.filter(x => !d.vars.concat(d.extra ? [d.extra.k] : []).includes(x.slice(1, -1)));
@@ -90,4 +126,18 @@ export async function saveEmail(env, who, b) {
   await env.DB.prepare("INSERT INTO settings (k, v) VALUES ('emails', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(JSON.stringify(saved)).run();
   await env.DB.prepare('INSERT INTO audit (at, who, action, target, detail) VALUES (?, ?, ?, ?, ?)').bind(new Date().toISOString(), who, b.reset ? 'email-reset' : 'email-saved', d.k, d.title).run();
   return { ok: true, ...(await listEmails(env)) };
+}
+
+// sample blanks for a preview or test of the invoice and report emails, using a real customer's name when there is one
+export function sampleVars(k, c, env, origin) {
+  const name = (c && c.name) || 'Ann Home', link = origin + '/pay/sample';
+  if (k.startsWith('inv_')) return { name, amount: '$250.00', what: 'inspection visit on Dec 3, 2026', 'pay link': link, 'notice date': 'January 2, 2027', 'after payment': 'Your visit report is available after payment clears.', 'end date': 'January 17, 2027' };
+  if (k.startsWith('bill_')) return { name: 'Jack', 'invoice number': 'INV-00101', amount: '$2,500.00', 'for job': ' for Williams Bros. Trucking, New Hill', 'job in brackets': ' (Williams Bros. Trucking, New Hill)', 'job dash': ' – Williams Bros. Trucking, New Hill', due: 'It is due January 2, 2027.', 'due status': 'is due January 2, 2027', 'pay online': 'Pay online: ' + link, 'pay by check': 'Or mail a check payable to Overwatch Septic, LLC, with the invoice number.', signature: 'Joshua Klein\nOverwatch Septic, LLC | Septic O&M\nJoshua@OverwatchSeptic.com | 919-525-1455\nhttps://overwatchseptic.com/' };
+  if (k === 'report_owner') return { name, 'visit date': '2026-12-03', where: 'below', portal: 'You can also sign in to your customer portal: ' + origin + '/login/', 'payment due': '' };
+  return { name, 'portal link': origin + '/login/' };
+}
+// an email's text as HTML paragraphs, with a "Pay online: link" line shown as a button
+export function textHtml(text) {
+  const e = x => String(x).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  return String(text).split(/\n{2,}/).map(p => { const m = /^Pay online: (https?:\/\/\S+)$/.exec(p.trim()); return m ? `<p><a href="${e(m[1])}" style="display:inline-block;background:#a8741f;color:#fff;text-decoration:none;font-weight:600;padding:10px 18px;border-radius:6px">Pay online</a></p>` : `<p>${e(p).replace(/\n/g, '<br>')}</p>`; }).join('');
 }

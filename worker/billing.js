@@ -2,6 +2,7 @@
 import { countyInspectionHtml, ownerReportEmailHtml } from './inspection.js';
 import { reply, clean, id, rand, sha, siteOrigin, sendMail, esc, ensureSchema } from './lib.js';
 import { invNo, mailBill } from './bills.js';
+import { getEmails, render, cfg, textHtml } from './emails.js';
 
 export const HOLD_DAYS = 3, NOTICE_DAYS = 30;
 export const money = c => '$' + (c / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
@@ -160,7 +161,8 @@ export async function releaseInvoice(env, inv, who, now = new Date()) {
   await audit(env, who, 'released', inv.id, inv.kind);
   const c = await env.DB.prepare('SELECT * FROM customers WHERE id = ?').bind(inv.customer_id).first();
   if (inv.kind === 'origination') {
-    await sendMail(env, c.email, 'Your signed agreement is available', [`Hello ${c.name},`, '', 'Your fully signed Inspection and Maintenance Agreement is now available. Sign in to your customer portal to read and download it:', '', `${siteOrigin(env)}/login/`, '', 'Overwatch Septic, LLC'].join('\n'), env.MAIL_TO);
+    const m = render(await getEmails(env), 'agreement_ready', { name: c.name, 'portal link': `${siteOrigin(env)}/login/` });
+    await sendMail(env, c.email, m.subject, m.text, env.MAIL_TO);
   } else if (inv.kind !== 'repair' && inv.kind !== 'bill') await releaseReport(env, inv.ref_id, c, nowIso);
   return true;
 }
@@ -185,8 +187,10 @@ export async function sendOwnerReport(env, reportId, customer, payUrl = '') {
     if (rep.kind === 'inspection') extra.html = await ownerReportEmailHtml(env, reportId, customer);
     else if (rep.pdf_key && env.FILES) { const o = await env.FILES.get(rep.pdf_key); if (o) { const b = new Uint8Array(await o.arrayBuffer()); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); extra.attachments = [{ filename: `septic-report-${rep.visit_date}.pdf`, content: btoa(s) }]; } }
   } catch { /* fall back to the plain email */ }
-  const due = payUrl ? ['', `Payment for this inspection is still due. North Carolina rules require that you receive this report within thirty (30) days of the inspection, so we are sending it now. Pay here: ${payUrl}`] : [];
-  const ok = await sendMail(env, customer.email, `Your septic inspection report, ${rep.visit_date}`, [`Hello ${customer.name},`, '', `Your report from the visit on ${rep.visit_date} is ${extra.html ? 'below' : extra.attachments ? 'attached' : 'ready'}. Please keep a copy for your records.${payUrl ? '' : ` You can also sign in to your customer portal: ${siteOrigin(env)}/login/`}`, ...due, '', 'Overwatch Septic, LLC'].join('\n'), env.MAIL_TO, extra);
+  const m = render(await getEmails(env), 'report_owner', { name: customer.name, 'visit date': rep.visit_date, where: extra.html ? 'below' : extra.attachments ? 'attached' : 'ready', portal: payUrl ? '' : `You can also sign in to your customer portal: ${siteOrigin(env)}/login/`, 'payment due': payUrl ? `Payment for this inspection is still due. North Carolina rules require that you receive this report within thirty (30) days of the inspection, so we are sending it now. Pay here: ${payUrl}` : '' });
+  // the message you can edit in Admin > Emails, above the report itself
+  if (extra.html) extra.html = extra.html.replace(/(<body[^>]*>)/, `$1<div style="font:15px/1.55 Arial,sans-serif;color:#241e17;max-width:760px;margin:0 0 12px">${textHtml(m.text)}</div>`);
+  const ok = await sendMail(env, customer.email, m.subject, m.text, env.MAIL_TO, extra);
   if (ok) await env.DB.prepare('INSERT OR IGNORE INTO report_owner_sent (report_id, sent_at) VALUES (?, ?)').bind(reportId, new Date().toISOString()).run();
   return ok;
 }
@@ -266,7 +270,7 @@ export async function runDaily(env, now = new Date()) {
   const due = (await env.DB.prepare("SELECT * FROM invoices WHERE status = 'paid' AND released_at = '' AND flag = '' AND release_date != '' AND release_date <= ?").bind(today).all()).results;
   for (const inv of due) if (await releaseInvoice(env, inv, 'automatic', now)) acted++;
   // 2. the unpaid sequence
-  const open = (await env.DB.prepare("SELECT * FROM invoices WHERE status = 'open' AND paused = 0").all()).results;
+  const open = (await env.DB.prepare("SELECT * FROM invoices WHERE status = 'open' AND paused = 0").all()).results, saved = await getEmails(env);
   for (const inv of open) {
     const age = daysBetween(inv.created_date, today), c = await payer(env, inv);
     if (!c) continue;
@@ -274,23 +278,24 @@ export async function runDaily(env, now = new Date()) {
       // Invoices to anyone: never a notice to the county. One reminder at 15 days (unless turned off), and tell Josh once it is past due.
       const bl = await env.DB.prepare('SELECT * FROM bills WHERE invoice_id = ?').bind(inv.id).first(); if (!bl) continue;
       if (inv.notice_state === 'none' && bl.due_date && today > bl.due_date) { await env.DB.prepare("UPDATE invoices SET notice_state = 'alerted' WHERE id = ?").bind(inv.id).run(); await alertOwner(env, `Invoice ${invNo(bl.num)} past due`, `${bl.bill_name}'s ${money(inv.amount_cents)} invoice ${invNo(bl.num)}${bl.job ? ' (' + bl.job + ')' : ''} was due ${niceDate(bl.due_date)} and is unpaid. Nothing goes to the county for this kind of invoice. Follow up with them.`); acted++; }
-      else if (bl.reminders !== 'none' && inv.notice_state === 'none' && age >= 15 && !inv.d15_sent) { await mailBill(env, bl, 'reminder', ''); await env.DB.prepare('UPDATE invoices SET d15_sent = 1, last_reminder_date = ? WHERE id = ?').bind(today, inv.id).run(); acted++; }
+      else if (inv.notice_state === 'none' && age >= cfg(saved, 'bill_remind').days && !inv.d15_sent) { if (bl.reminders !== 'none' && cfg(saved, 'bill_remind').on) await mailBill(env, bl, 'reminder', ''); await env.DB.prepare('UPDATE invoices SET d15_sent = 1, last_reminder_date = ? WHERE id = ?').bind(today, inv.id).run(); acted++; }
       continue;
     }
     const what = label(inv, await refDate(env, inv)), link = payLink(env, inv), amt = money(inv.amount_cents);
-    const remind = async (subject, lines, set) => { await billMail(env, c.email, c.name, subject, [`Hello ${c.name},`, '', ...lines, '', `Pay here: ${link}`, '', 'If you already paid, or have a question, reply to this email.', '', 'Overwatch Septic, LLC'].join('\n')); await env.DB.prepare(`UPDATE invoices SET ${set}, last_reminder_date = ? WHERE id = ?`).bind(today, inv.id).run(); acted++; };
+    const V = { name: c.name, amount: amt, what, 'pay link': link, 'notice date': niceDate(addDays(inv.created_date, 30)), 'after payment': inv.kind === 'origination' ? 'Your signed agreement is available after payment clears.' : inv.kind === 'repair' ? '' : 'Your visit report is available after payment clears.', 'end date': inv.term_date ? niceDate(inv.term_date) : '' };
+    const remind = async (k, set) => { const m = render(saved, k, V); if (m) await billMail(env, c.email, c.name, m.subject, m.text); await env.DB.prepare(`UPDATE invoices SET ${set}, last_reminder_date = ? WHERE id = ?`).bind(today, inv.id).run(); acted++; };
     if (inv.kind === 'repair') {
       // Repair invoices are not agreement fees: no termination notice. Remind, and tell Josh at 30 days.
       if (inv.notice_state === 'none' && age >= 30) { await env.DB.prepare("UPDATE invoices SET notice_state = 'alerted' WHERE id = ?").bind(inv.id).run(); await alertOwner(env, 'Repair invoice unpaid 30 days', `${c.name}'s ${amt} invoice for the ${what} is unpaid 30 days. No notice goes to the county for repair work. Follow up with the customer.`); acted++; }
-      else if (inv.notice_state === 'none' && age >= 15 && !inv.d15_sent) await remind(`Your invoice is past due (${amt})`, [`Your invoice of ${amt} for the ${what} has not been paid yet.`], 'd15_sent = 1');
-      else if (inv.notice_state === 'none' && age >= 1 && age <= 7 && inv.last_reminder_date !== today && inv.reminders < 7) await remind(`Reminder: your septic invoice (${amt})`, [`Your invoice of ${amt} for the ${what} has not been paid yet.`], 'reminders = reminders + 1');
+      else if (inv.notice_state === 'none' && age >= 15 && !inv.d15_sent) await remind('inv_15_repair', 'd15_sent = 1');
+      else if (inv.notice_state === 'none' && age >= 1 && age <= 7 && inv.last_reminder_date !== today && inv.reminders < 7) await remind('inv_daily', 'reminders = reminders + 1');
     } else if (inv.notice_state === 'none') {
       if (age >= 30) { await env.DB.prepare("UPDATE invoices SET notice_state = 'drafted' WHERE id = ?").bind(inv.id).run(); await alertOwner(env, 'Notice ready for your OK', `${c.name}'s ${amt} invoice is unpaid 30 days. The notice of intent to terminate is drafted for the owner and the county. Review and send it in the admin portal. Your agreement requires written notice by certified mail, so print the letter and mail it too.`); acted++; }
-      else if (age >= 15 && !inv.d15_sent) await remind(`Your invoice is due on ${niceDate(addDays(inv.created_date, 30))}`, [`Your invoice of ${amt} for the ${what} has not been paid. If it is still unpaid thirty days after billing, on ${niceDate(addDays(inv.created_date, 30))}, we will send a written notice that your agreement may be terminated, with a copy to your county health department.`], 'd15_sent = 1');
-      else if (age >= 1 && age <= 7 && inv.last_reminder_date !== today && inv.reminders < 7) await remind(`Reminder: your septic invoice (${amt})`, [`Your invoice of ${amt} for the ${what} has not been paid yet.`, inv.kind === 'origination' ? 'Your signed agreement is available after payment clears.' : 'Your visit report is available after payment clears.'], 'reminders = reminders + 1');
+      else if (age >= 15 && !inv.d15_sent) await remind('inv_15', 'd15_sent = 1');
+      else if (age >= 1 && age <= 7 && inv.last_reminder_date !== today && inv.reminders < 7) await remind('inv_daily', 'reminders = reminders + 1');
     } else if (inv.notice_state === 'sent') {
       if (inv.term_date && today >= inv.term_date) { await env.DB.prepare("UPDATE invoices SET notice_state = 'final_drafted' WHERE id = ?").bind(inv.id).run(); await alertOwner(env, 'Final notice ready for your OK', `${c.name}'s agreement reaches its termination date (${niceDate(inv.term_date)}) unpaid. Review and send the final notice in the admin portal. Sending it cancels the agreement and tells the county.`); acted++; }
-      else if (inv.last_reminder_date !== today && daysBetween(inv.last_reminder_date || inv.notice_sent_at.slice(0, 10), today) >= 7) await remind(`Reminder: agreement ends ${niceDate(inv.term_date)}`, [`Your invoice of ${amt} for the ${what} is still unpaid. Your agreement will end on ${niceDate(inv.term_date)} unless we receive payment before then.`], 'reminders = reminders');
+      else if (inv.last_reminder_date !== today && daysBetween(inv.last_reminder_date || inv.notice_sent_at.slice(0, 10), today) >= 7) await remind('inv_notice', 'reminders = reminders');
     }
   }
   // 3. the owner, county and manufacturer must have the report within 30 days of the inspection, paid or not (15A NCAC 18E .1304(c)).
