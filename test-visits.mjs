@@ -83,4 +83,28 @@ ok(L.visits.length === 1 && L.visits[0].status === 'scheduled' && /sent/.test(L.
 const sv = await J(await adm('/admin/api/inspection', { customer_id: bo, visit_date: addDays(today, 1), data: {}, system: {} }));
 L = await J(await adm('/admin/api/visits?customer_id=' + bo));
 ok(sv.ok && L.visits[0].status === 'done', 'saving the inspection that day marks the visit done');
+// Admin > Emails: wording and timing you change are what customers get
+env.MAIL_TO = 'joshua@overwatchseptic.com';
+let E = await J(await adm('/admin/api/emails'));
+const first0 = E.emails.find(x => x.k === 'visit_first');
+ok(E.ok && E.emails.length === 5 && first0.days_now === 2 && !first0.edited, 'the emails page lists the visit emails with their timing');
+let sv2 = await J(await adm('/admin/api/emails', { k: 'visit_remind', on: true, days: 3, subject: 'x', body: 'y' }));
+ok(!sv2.ok && /after the pump-off request/.test(sv2.error), 'the reminder cannot go before the first email');
+sv2 = await J(await adm('/admin/api/emails', { k: 'visit_first', on: true, days: 4, subject: 'Visit {visit date}: pump off {turn off when}', body: 'Hey {first name}, see you {visit date and time}. {turn off day}, pump off please. {bogus}' }));
+ok(!sv2.ok && /\{bogus\} is not a blank/.test(sv2.error), 'an unknown blank is refused');
+sv2 = await J(await adm('/admin/api/emails', { k: 'visit_first', on: true, days: 4, subject: 'Visit {visit date}: pump off {turn off when}', body: 'Hey {first name}, see you {visit date and time}.\n\n{turn off day}, pump off please.\n\n{your note}\n\n{signature}' }));
+ok(sv2.ok && sv2.emails.find(x => x.k === 'visit_first').edited, 'new wording and 4 days are saved');
+const pv = await J(await adm('/admin/api/email-preview', { k: 'visit_first', days: 4, subject: 'Visit {visit date}', body: 'Hey {first name}.' }));
+ok(pv.ok && /^Visit \w{3}, \w{3} \d+$/.test(pv.subject) && /^Hey \w+\.$/.test(pv.text), 'preview fills in the blanks');
+sent.length = 0; const tst = await J(await adm('/admin/api/email-test', { k: 'visit_first', days: 4, subject: 'Visit {visit date}', body: 'Hey {first name}.' }));
+ok(tst.ok && sent.length === 1 && sent[0].to[0] === 'joshua@overwatchseptic.com' && /^\[Test\]/.test(sent[0].subject), 'a test goes only to you');
+const cy4 = await mkc('Cy Four', 'cy4@example.com'); const toCy4 = () => sent.filter(m => m.to[0] === 'cy4@example.com');
+r = await J(await adm('/admin/api/visit', { customer_id: cy4, day: addDays(today, 6), slot: 'afternoon', pump_off: true }));
+await runDaily(env, at(addDays(today, 2)));
+ok(toCy4().length === 1 && /^Visit .*: pump off on /.test(toCy4()[0].subject) && /^Hey Cy, see you .* in the afternoon\./.test(toCy4()[0].text) && /On \w+day, \w+ \d+, pump off please/.test(toCy4()[0].text), 'four days before: the new wording goes, and says which day to turn it off');
+await J(await adm('/admin/api/emails', { k: 'visit_remind', on: false, days: 1, subject: E.emails.find(x => x.k === 'visit_remind').subject, body: E.emails.find(x => x.k === 'visit_remind').body }));
+await runDaily(env, at(addDays(today, 5)));
+ok(toCy4().length === 1, 'a turned-off reminder is not sent');
+sv2 = await J(await adm('/admin/api/emails', { k: 'visit_first', reset: true }));
+ok(sv2.ok && sv2.emails.find(x => x.k === 'visit_first').days_now === 2 && !sv2.emails.find(x => x.k === 'visit_first').edited, 'back to original restores the wording and timing');
 console.log(fail ? fail + ' FAILED' : 'ALL PASSED'); process.exit(fail ? 1 : 0);

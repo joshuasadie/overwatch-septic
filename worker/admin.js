@@ -3,7 +3,8 @@ import { schemaProblems, reply, clean, id, EMAIL, siteOrigin, sendMail, readJson
 import { createInvoice, markPaid, releaseInvoice, releaseReport, sendCountyReport, sendNotice, noticeDrafts, toCents, etDate, daysBetween, reviewReports } from './billing.js';
 import { operatorOf, systemInfo, createInspection, saveSystem, attachInspections, uploadPhoto, servePhoto, deleteInspectionFiles } from './inspection.js';
 import { createContract, previewContract, resendContract, voidContract, countersign, publicView, signedSendInfo, sendSigned } from './contracts.js';
-import { listVisits, scheduleVisit, changeVisit, cancelVisit } from './visits.js';
+import { listVisits, scheduleVisit, changeVisit, cancelVisit, previewEmail } from './visits.js';
+import { listEmails, saveEmail } from './emails.js';
 import { listTime, saveTime, deleteTime, billTime, getRates, setRates } from './time.js';
 import { listViewers, saveViewer, deleteViewer, viewerLog } from './viewers.js';
 import { listBills, getBill, saveBill, sendBill, voidBill, invNo } from './bills.js';
@@ -193,6 +194,10 @@ export async function adminApi(request, env, path) {
     }
     return out(await saveSystem(env, email, c, sb));
   }
+  // Admin > Emails: wording and timing of the emails the site sends on its own
+  if (path === '/admin/api/emails' && method === 'GET') return reply(await listEmails(env));
+  if (path === '/admin/api/emails' && method === 'POST') { const j = await readJson(request, 32768); if (j.res) return j.res; return out(await saveEmail(env, email, j.body)); }
+  if ((path === '/admin/api/email-preview' || path === '/admin/api/email-test') && method === 'POST') { const j = await readJson(request, 32768); if (j.res) return j.res; return out(await previewEmail(env, j.body, path.endsWith('test'))); }
   if (path === '/admin/api/inspection' && method === 'POST') {
     const j = await readJson(request, 65536); if (j.res) return j.res;
     const c = await env.DB.prepare('SELECT * FROM customers WHERE id = ?').bind(String(j.body.customer_id || '')).first();

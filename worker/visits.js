@@ -6,6 +6,7 @@
 import { clean, sendMail } from './lib.js';
 import { etDate, addDays, daysBetween } from './billing.js';
 import { fmtPhone } from './inspection.js';
+import { DEFS, cfg, getEmails, render, timing } from './emails.js';
 
 const ID = /^[a-z0-9]{20}$/, DAY = /^\d{4}-\d{2}-\d{2}$/, SLOTS = ['', 'morning', 'afternoon'];
 const newId = () => [...crypto.getRandomValues(new Uint8Array(10))].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -18,73 +19,82 @@ const when = v => longDay(v.day) + (v.slot ? ' in the ' + v.slot : '');
 
 function sign(env) { const ph = fmtPhone(env.PHONE_NUMBER || env.OPERATOR_PHONE); return `Thanks,\n${env.OPERATOR_NAME || 'Joshua Klein'}\nOverwatch Septic, LLC | Septic O&M${ph ? '\n' + ph : ''}`; }
 function callMe(env) { const ph = fmtPhone(env.PHONE_NUMBER || env.OPERATOR_PHONE); return ph ? `call me at ${ph}` : 'reply to this email'; }
-const HOW = 'Switch the pump\'s H-O-A switch in the control panel to OFF, or turn off its breaker. This lets water build up in the pump tank so I can test the pump and the field.';
-function easy(env) { return `Until I arrive, please go easy on water: shorter showers, and hold laundry and the dishwasher if you can. If the high-water alarm sounds, turn the pump back on (switch to AUTO) and ${callMe(env)}.`; }
 
-// the emails. d = days until the visit when it is sent.
-function firstMail(env, c, v, d, changed) {
-  const lead = changed ? `My visit has moved: I'll now be at ${c.address} on ${when(v)}.` : `I'll be at ${c.address} on ${when(v)} for your scheduled septic visit.`;
-  const note = v.note ? `\n\n${v.note}` : '';
-  if (!v.pump_off) return { subject: `Septic visit ${shortDay(v.day)}`, text: `Hi ${first(c.name)},\n\n${lead}${note}\n\nIf that day doesn't work, just reply to this email.\n\n${sign(env)}` };
-  const ask = d >= 2 ? `Tomorrow (${weekday(addDays(v.day, -1))}), please turn off the pump to your drain field.` : `Today, please turn off the pump to your drain field.`;
-  return {
-    subject: `Septic visit ${shortDay(v.day)}: please turn off your pump ${d >= 2 ? 'tomorrow' : 'today'}`,
-    text: `Hi ${first(c.name)},\n\n${lead}\n\n${ask}\n${HOW}\n\n${easy(env)}${note}\n\nI'll turn the pump back on before I leave. If ${weekday(v.day)} doesn't work, just reply to this email.\n\n${sign(env)}`
-  };
+// the emails: wording and timing come from Admin > Emails (emails.js). d = days until the visit when it is sent.
+function vars(env, c, v, d, changed, t) {
+  const off = addDays(v.day, -1), od = d - 1, ph = fmtPhone(env.PHONE_NUMBER || env.OPERATOR_PHONE);
+  return { 'first name': first(c.name), address: c.address || 'your property', 'visit date': shortDay(v.day), 'visit day': weekday(v.day), 'visit date and time': when(v),
+    'turn off day': od <= 0 ? 'Today' : od === 1 ? `Tomorrow (${weekday(off)})` : `On ${longDay(off)}`, 'turn off when': od <= 0 ? 'today' : od === 1 ? 'tomorrow' : 'on ' + shortDay(off),
+    'your note': v.note || '', 'call me': callMe(env), 'your phone': ph, 'first email days': String(t.first), moved: changed ? 'My visit has moved. ' : '', signature: sign(env), pump_off: !!v.pump_off };
 }
-function remindMail(env, c, v) {
-  return { subject: `Reminder: please turn off your pump today (septic visit ${shortDay(v.day)})`, text: `Hi ${first(c.name)},\n\nA reminder that I'll be there ${v.slot ? 'tomorrow ' + v.slot : 'tomorrow'}, ${longDay(v.day)}.\n\nToday, please turn off the pump to your drain field if you haven't already.\n${HOW}\n\n${easy(env)}\n\n${sign(env)}` };
-}
-function movedMail(env, c, v) {
-  return { subject: `Septic visit moved to ${shortDay(v.day)}`, text: `Hi ${first(c.name)},\n\nMy visit has moved to ${when(v)}.${v.pump_off ? `\n\nIf you already turned off the pump to your drain field, please turn it back on (switch to AUTO) for now. I'll email you two days before the new date with when to turn it off.` : ''}\n\n${sign(env)}` };
-}
-function cancelMail(env, c, v) {
-  return { subject: `Septic visit ${shortDay(v.day)} canceled`, text: `Hi ${first(c.name)},\n\nMy visit on ${longDay(v.day)} is canceled.${v.pump_off ? `\n\nIf you turned off the pump to your drain field, please turn it back on now (switch the H-O-A switch to AUTO, or turn its breaker back on).` : ''} I'll be in touch to set a new date.\n\n${sign(env)}` };
+function firstMail(env, saved, c, v, d, changed) { return render(saved, v.pump_off ? 'visit_first' : 'visit_plain', vars(env, c, v, d, changed, timing(saved))); }
+function remindMail(env, saved, c, v, d) { return render(saved, 'visit_remind', vars(env, c, v, d, false, timing(saved))); }
+function movedMail(env, saved, c, v, d) { return render(saved, 'visit_moved', vars(env, c, v, d, true, timing(saved))); }
+function cancelMail(env, saved, c, v, d) { return render(saved, 'visit_cancel', vars(env, c, v, d, false, timing(saved))); }
+
+// Admin > Emails: an email as a customer would get it, with your unsaved changes. test: send it to you only.
+export async function previewEmail(env, b, test, now = new Date()) {
+  const k = String(b.k || ''); if (!DEFS.some(d => d.k === k)) return { error: 'Not found.', status: 404 };
+  const saved = await getEmails(env), draft = { ...saved, [k]: { on: true, subject: b.subject, body: b.body, extra: b.extra, days: Number(b.days) || undefined } };
+  const t = timing(draft), today = etDate(now);
+  const c = await env.DB.prepare("SELECT c.* FROM visits v JOIN customers c ON c.id = v.customer_id WHERE v.status = 'scheduled' AND c.email != '' ORDER BY v.day LIMIT 1").first()
+    || await env.DB.prepare("SELECT * FROM customers WHERE email != '' ORDER BY created_at DESC LIMIT 1").first() || { name: 'Ann Home', address: '100 Test Rd', email: '' };
+  const d = k === 'visit_remind' ? t.remind : k === 'visit_first' || k === 'visit_plain' ? t.first : 5;
+  const v = { day: addDays(today, d), slot: 'morning', pump_off: k !== 'visit_plain', note: '' };
+  const m = render(draft, k, vars(env, c, v, d, false, t));
+  if (!m) return { error: 'Nothing to show.' };
+  if (!test) return { ok: true, to: c.name, subject: m.subject, text: m.text };
+  if (!env.MAIL_TO) return { error: 'There is no email address set up to send a test to.' };
+  const ok = await sendMail(env, env.MAIL_TO, '[Test] ' + m.subject, `This is a test of the "${DEFS.find(x => x.k === k).title}" email, filled in for ${c.name}. It was sent only to you.\n\n----- What the customer would get -----\n\n${m.text}`);
+  return ok ? { ok: true, sent: env.MAIL_TO } : { error: 'The test email did not send.' };
 }
 
 // to the customer, with a copy to you so you have a record of what they were sent
 async function mail(env, c, m) {
-  if (!c.email) return false;
+  if (!c.email || !m) return false;
   const ok = await sendMail(env, c.email, m.subject, m.text, env.MAIL_TO);
   if (ok && env.MAIL_TO && c.email.toLowerCase() !== String(env.MAIL_TO).toLowerCase()) await sendMail(env, env.MAIL_TO, `[Copy] ${m.subject} (sent to ${c.name})`, `Sent to ${c.name} <${c.email}> on ${new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })}.\n\n----- What they received -----\n\n${m.text}`);
   return ok;
 }
 
 // what the visit has sent, and what it will send next, in words for the admin
-function plan(v, today) {
+function plan(v, today, saved) {
   if (v.status !== 'scheduled') return '';
-  const d = daysBetween(today, v.day);
+  const d = daysBetween(today, v.day), t = timing(saved), on = k => cfg(saved, k).on;
   if (d < 0) return 'Past: no inspection saved for this day';
-  const next = !v.sent_first ? (d <= 2 ? 'sends with the next morning run' : 'sends ' + shortDay(addDays(v.day, -2))) : v.pump_off && !v.sent_remind && d >= 1 ? 'reminder sends ' + shortDay(addDays(v.day, -1)) : '';
+  if (!v.sent_first && !on(v.pump_off ? 'visit_first' : 'visit_plain')) return d === 0 ? 'Today' : (v.pump_off ? 'Pump-off email' : 'Visit email') + ' is turned off in Emails';
+  const next = !v.sent_first ? (d <= t.first ? 'sends with the next morning run' : 'sends ' + shortDay(addDays(v.day, -t.first))) : v.pump_off && !v.sent_remind && d >= 1 && on('visit_remind') ? 'reminder sends ' + shortDay(addDays(v.day, -t.remind)) : '';
   const kind = v.pump_off ? 'Pump-off email' : 'Visit email';
   if (v.sent_first) return kind + ' sent' + (next ? '; ' + next : v.sent_remind ? '; reminder sent' : '');
   return d === 0 ? 'Today' : kind + ' ' + next;
 }
-const row = (v, today) => ({ ...v, pump_off: !!v.pump_off, plan: plan(v, today) });
+const row = (v, today, saved) => ({ ...v, pump_off: !!v.pump_off, plan: plan(v, today, saved) });
 
 export async function listVisits(env, customerId, now = new Date()) {
   const today = etDate(now);
-  return (await env.DB.prepare("SELECT * FROM visits WHERE customer_id = ? AND (status = 'scheduled' OR day >= ?) ORDER BY day").bind(customerId, addDays(today, -30)).all()).results.map(v => row(v, today));
+  const rows = (await env.DB.prepare("SELECT * FROM visits WHERE customer_id = ? AND (status = 'scheduled' OR day >= ?) ORDER BY day").bind(customerId, addDays(today, -30)).all()).results, saved = await getEmails(env);
+  return rows.map(v => row(v, today, saved));
 }
 // the visits from one day to another, for every customer (the Today screen)
 export async function visitsBetween(env, from, to, now = new Date()) {
   const today = etDate(now);
-  return (await env.DB.prepare("SELECT v.*, c.name AS customer_name, c.address FROM visits v JOIN customers c ON c.id = v.customer_id WHERE v.status = 'scheduled' AND v.day >= ? AND v.day <= ? ORDER BY v.day, v.slot").bind(from, to).all()).results.map(v => row(v, today));
+  const rows = (await env.DB.prepare("SELECT v.*, c.name AS customer_name, c.address FROM visits v JOIN customers c ON c.id = v.customer_id WHERE v.status = 'scheduled' AND v.day >= ? AND v.day <= ? ORDER BY v.day, v.slot").bind(from, to).all()).results, saved = await getEmails(env);
+  return rows.map(v => row(v, today, saved));
 }
 
 // send what is due now for one visit. Returns what was sent.
-async function due(env, v, c, today, changed) {
+async function due(env, v, c, today, changed, saved) {
   const d = daysBetween(today, v.day); let sent = '';
   if (v.status !== 'scheduled' || d < 1 || !c.email) return sent;
-  const now = new Date().toISOString();
-  if (!v.sent_first && d <= 2) {
-    if (await mail(env, c, firstMail(env, c, v, d, changed))) {
+  saved = saved || await getEmails(env); const t = timing(saved), now = new Date().toISOString();
+  if (!v.sent_first && d <= t.first) {
+    if (await mail(env, c, firstMail(env, saved, c, v, d, changed))) {
       v.sent_first = now; sent = 'first';
-      if (d === 1) v.sent_remind = now; // the first email already says "today"
+      if (d <= t.remind) v.sent_remind = now; // the first email already says when to turn the pump off
       await env.DB.prepare('UPDATE visits SET sent_first = ?, sent_remind = ?, updated_at = ? WHERE id = ?').bind(v.sent_first, v.sent_remind, now, v.id).run();
     }
-  } else if (v.pump_off && v.sent_first && !v.sent_remind && d === 1) {
-    if (await mail(env, c, remindMail(env, c, v))) { v.sent_remind = now; sent = 'remind'; await env.DB.prepare('UPDATE visits SET sent_remind = ?, updated_at = ? WHERE id = ?').bind(now, now, v.id).run(); }
+  } else if (v.pump_off && v.sent_first && !v.sent_remind && d <= t.remind) {
+    if (await mail(env, c, remindMail(env, saved, c, v, d))) { v.sent_remind = now; sent = 'remind'; await env.DB.prepare('UPDATE visits SET sent_remind = ?, updated_at = ? WHERE id = ?').bind(now, now, v.id).run(); }
   }
   return sent;
 }
@@ -106,8 +116,8 @@ export async function scheduleVisit(env, who, b, now = new Date()) {
   await env.DB.prepare('INSERT INTO visits (id, customer_id, day, slot, pump_off, note, status, sent_first, sent_remind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(v.id, v.customer_id, v.day, v.slot, v.pump_off, v.note, v.status, '', '', v.created_at, v.updated_at).run();
   await audit(env, who, 'visit-schedule', c.id, v.day);
-  const sent = await due(env, v, c, today, false);
-  return { ok: true, id: v.id, sent, noEmail: !c.email, visit: row(v, today) };
+  const saved = await getEmails(env), sent = await due(env, v, c, today, false, saved);
+  return { ok: true, id: v.id, sent, noEmail: !c.email, visit: row(v, today, saved) };
 }
 
 export async function changeVisit(env, who, b, now = new Date()) {
@@ -125,9 +135,10 @@ export async function changeVisit(env, who, b, now = new Date()) {
   await audit(env, who, 'visit-change', v.customer_id, v.day);
   // already told the old date: the new date's first email if it is due now, otherwise a short "moved" note
   let sent = '';
-  if (moved && told) { sent = await due(env, v, c, today, true); if (!sent && c.email && await mail(env, c, movedMail(env, c, v))) sent = 'moved'; }
-  else if (moved) sent = await due(env, v, c, today, false);
-  return { ok: true, sent, visit: row(v, today) };
+  const saved = await getEmails(env), d = daysBetween(today, v.day);
+  if (moved && told) { sent = await due(env, v, c, today, true, saved); if (!sent && c.email && await mail(env, c, movedMail(env, saved, c, v, d))) sent = 'moved'; }
+  else if (moved) sent = await due(env, v, c, today, false, saved);
+  return { ok: true, sent, visit: row(v, today, saved) };
 }
 
 export async function cancelVisit(env, who, b, now = new Date()) {
@@ -136,7 +147,7 @@ export async function cancelVisit(env, who, b, now = new Date()) {
   const c = await env.DB.prepare('SELECT * FROM customers WHERE id = ?').bind(v.customer_id).first();
   await env.DB.prepare("UPDATE visits SET status = 'canceled', updated_at = ? WHERE id = ?").bind(now.toISOString(), v.id).run();
   await audit(env, who, 'visit-cancel', v.customer_id, v.day);
-  const sent = v.sent_first && c && c.email && daysBetween(etDate(now), v.day) >= 0 ? await mail(env, c, cancelMail(env, c, v)) : false;
+  const sent = v.sent_first && c && c.email && daysBetween(etDate(now), v.day) >= 0 ? await mail(env, c, cancelMail(env, await getEmails(env), c, v, daysBetween(etDate(now), v.day))) : false;
   return { ok: true, sent: sent ? 'canceled' : '' };
 }
 
@@ -148,7 +159,8 @@ export async function visitDone(env, customerId, day) {
 // the morning run: emails that are due today
 export async function runVisits(env, now = new Date()) {
   const today = etDate(now); let n = 0;
-  const vs = (await env.DB.prepare("SELECT * FROM visits WHERE status = 'scheduled' AND day > ? AND day <= ?").bind(today, addDays(today, 2)).all()).results;
-  for (const v of vs) { const c = await env.DB.prepare('SELECT * FROM customers WHERE id = ?').bind(v.customer_id).first(); if (c && await due(env, v, c, today, false)) n++; }
+  const saved = await getEmails(env), t = timing(saved);
+  const vs = (await env.DB.prepare("SELECT * FROM visits WHERE status = 'scheduled' AND day > ? AND day <= ?").bind(today, addDays(today, t.first)).all()).results;
+  for (const v of vs) { const c = await env.DB.prepare('SELECT * FROM customers WHERE id = ?').bind(v.customer_id).first(); if (c && await due(env, v, c, today, false, saved)) n++; }
   return n;
 }
