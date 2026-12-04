@@ -60,7 +60,7 @@ export async function createInvoice(env, who, customer, kind, refId, cents, now 
   const inv = { id: iid, kind, created_date: date, amount_cents: cents, ref_id: refId };
   const what = label(inv, await refDate(env, inv));
   const note = kind === 'origination' ? 'Your signed agreement will be available in your customer portal once payment has cleared.' : kind === 'repair' ? 'Thank you for approving this work.' : 'Your visit report will be available in your customer portal once payment has cleared.';
-  const emailed = await billMail(env, customer.email, customer.name, `Invoice: ${money(cents)} for your septic ${kind === 'origination' ? 'agreement' : kind === 'repair' ? 'repair work' : 'visit'}`, [`Hello ${customer.name},`, '', `Your invoice for the ${what} is ${money(cents)}.`, '', `Pay here: ${payLink(env, inv)}`, '', note, 'Payment is confirmed about three business days after you pay.', '', 'Overwatch Septic, LLC'].join('\n'));
+  const emailed = await billMail(env, customer.email, customer.name, `Invoice: ${money(cents)} for your septic ${kind === 'origination' ? 'agreement' : kind === 'repair' ? 'repair work' : 'visit'}`, [`Hello ${customer.name},`, '', `Your invoice for the ${what} is ${money(cents)}. Payment is due on receipt.`, '', `Pay here: ${payLink(env, inv)}`, '', note, 'Payment is confirmed about three business days after you pay.', '', 'Overwatch Septic, LLC'].join('\n'));
   return { id: iid, emailed };
 }
 
@@ -288,11 +288,11 @@ export async function runDaily(env, now = new Date()) {
       // Repair invoices are not agreement fees: no termination notice. Remind, and tell Josh at 30 days.
       if (inv.notice_state === 'none' && age >= 30) { await env.DB.prepare("UPDATE invoices SET notice_state = 'alerted' WHERE id = ?").bind(inv.id).run(); await alertOwner(env, 'Repair invoice unpaid 30 days', `${c.name}'s ${amt} invoice for the ${what} is unpaid 30 days. No notice goes to the county for repair work. Follow up with the customer.`); acted++; }
       else if (inv.notice_state === 'none' && age >= 15 && !inv.d15_sent) await remind('inv_15_repair', 'd15_sent = 1');
-      else if (inv.notice_state === 'none' && age >= 1 && age <= 7 && inv.last_reminder_date !== today && inv.reminders < 7) await remind('inv_daily', 'reminders = reminders + 1');
+      else if (inv.notice_state === 'none' && age >= 2 && age <= 8 && inv.last_reminder_date !== today && inv.reminders < 7) await remind('inv_daily', 'reminders = reminders + 1');
     } else if (inv.notice_state === 'none') {
       if (age >= 30) { await env.DB.prepare("UPDATE invoices SET notice_state = 'drafted' WHERE id = ?").bind(inv.id).run(); await alertOwner(env, 'Notice ready for your OK', `${c.name}'s ${amt} invoice is unpaid 30 days. The notice of intent to terminate is drafted for the owner and the county. Review and send it in the admin portal. Your agreement requires written notice by certified mail, so print the letter and mail it too.`); acted++; }
       else if (age >= 15 && !inv.d15_sent) await remind('inv_15', 'd15_sent = 1');
-      else if (age >= 1 && age <= 7 && inv.last_reminder_date !== today && inv.reminders < 7) await remind('inv_daily', 'reminders = reminders + 1');
+      else if (age >= 2 && age <= 8 && inv.last_reminder_date !== today && inv.reminders < 7) await remind('inv_daily', 'reminders = reminders + 1');
     } else if (inv.notice_state === 'sent') {
       if (inv.term_date && today >= inv.term_date) { await env.DB.prepare("UPDATE invoices SET notice_state = 'final_drafted' WHERE id = ?").bind(inv.id).run(); await alertOwner(env, 'Final notice ready for your OK', `${c.name}'s agreement reaches its termination date (${niceDate(inv.term_date)}) unpaid. Review and send the final notice in the admin portal. Sending it cancels the agreement and tells the county.`); acted++; }
       else if (inv.last_reminder_date !== today && daysBetween(inv.last_reminder_date || inv.notice_sent_at.slice(0, 10), today) >= 7) await remind('inv_notice', 'reminders = reminders');
