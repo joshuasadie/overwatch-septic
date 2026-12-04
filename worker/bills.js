@@ -5,6 +5,7 @@
 import { clean, id, EMAIL, siteOrigin, sendMail, esc } from './lib.js';
 import { etDate, addDays, money, toCents } from './billing.js';
 import { BUSINESS } from './estimates.js';
+import { getEmails, render, textHtml } from './emails.js';
 
 export const invNo = n => `INV-${String(n).padStart(5, '0')}`;
 export const TERMS = [0, 15, 30];
@@ -80,21 +81,17 @@ export async function saveBill(env, who, b) {
   return { ok: true, id: bid, no: invNo(n), contact_id: f.contact_id };
 }
 
-function mail(env, bl, kind) {
+function mail(env, bl, kind, saved) {
   const no = invNo(bl.num), amt = money(bl.total_cents), link = `${siteOrigin(env)}/pay/${bl.invoice_id}`, today = etDate();
-  const due = bl.terms === 0 ? 'It is due on receipt.' : `It is due ${niceDate(bl.due_date)}.`;
-  const check = `${bl.pay_online ? 'Or mail' : 'Please mail'} a check payable to ${BUSINESS.name}, ${BUSINESS.address}, with the invoice number.`;
-  let first;
-  if (kind === 'reminder') first = `A friendly reminder that invoice ${no} for ${amt}${bl.job ? ` (${bl.job})` : ''} ${bl.due_date > today ? `is due ${niceDate(bl.due_date)}` : bl.due_date === today ? 'is due today' : 'is past due'}. A copy is attached.`;
-  else first = `Attached is invoice ${no} for ${amt}${bl.job ? ` for ${bl.job}` : ''}. ${due}`;
-  const text = [`Hello ${bl.greet || bl.bill_name},`, '', first, '', ...(bl.pay_online ? [`Pay online: ${link}`, ''] : []), ...(bl.pay_check ? [check, ''] : []), 'If you have any questions, reply to this email or call 919-525-1455.', '', 'Thank you,', ...SIG].join('\n');
-  const html = `<div style="font:15px/1.55 Arial,sans-serif;color:#241e17;max-width:560px"><p>Hello ${esc(bl.greet || bl.bill_name)},</p><p>${esc(first)}</p>${bl.pay_online ? `<p><a href="${esc(link)}" style="display:inline-block;background:#a8741f;color:#fff;text-decoration:none;font-weight:600;padding:10px 18px;border-radius:6px">Pay online</a></p>` : ''}${bl.pay_check ? `<p style="color:#51463a">${esc(check)}</p>` : ''}<p>If you have any questions, reply to this email or call 919-525-1455.</p><p>Thank you,<br><b>Joshua Klein</b><br>Overwatch Septic, LLC | Septic O&amp;M<br>Joshua@OverwatchSeptic.com | 919-525-1455<br><a href="https://overwatchseptic.com/">https://overwatchseptic.com/</a></p></div>`;
-  const subject = kind === 'reminder' ? `Reminder: invoice ${no} (${amt})` : `Invoice ${no} from Overwatch Septic${bl.job ? ' – ' + bl.job.slice(0, 80) : ''}`;
-  return { subject, text, html };
+  const V = { name: bl.greet || bl.bill_name, 'invoice number': no, amount: amt, 'for job': bl.job ? ' for ' + bl.job : '', 'job in brackets': bl.job ? ` (${bl.job})` : '', 'job dash': bl.job ? ' – ' + bl.job.slice(0, 80) : '',
+    due: bl.terms === 0 ? 'It is due on receipt.' : `It is due ${niceDate(bl.due_date)}.`, 'due status': bl.due_date > today ? `is due ${niceDate(bl.due_date)}` : bl.due_date === today ? 'is due today' : 'is past due',
+    'pay online': bl.pay_online ? `Pay online: ${link}` : '', 'pay by check': bl.pay_check ? `${bl.pay_online ? 'Or mail' : 'Please mail'} a check payable to ${BUSINESS.name}, ${BUSINESS.address}, with the invoice number.` : '', signature: SIG.join('\n') };
+  const m = render(saved, kind === 'reminder' ? 'bill_remind' : 'bill_send', V) || render({}, kind === 'reminder' ? 'bill_remind' : 'bill_send', V);
+  return { subject: m.subject, text: m.text, html: `<div style="font:15px/1.55 Arial,sans-serif;color:#241e17;max-width:560px">${textHtml(m.text)}</div>` };
 }
 // The email to the bill-to person, with the PDF attached, then a copy to you.
 export async function mailBill(env, bl, kind, pdf) {
-  const m = mail(env, bl, kind), extra = { html: m.html, ...(pdf ? { attachments: [{ filename: `${invNo(bl.num)}.pdf`, content: pdf }] } : {}) };
+  const m = mail(env, bl, kind, await getEmails(env)), extra = { html: m.html, ...(pdf ? { attachments: [{ filename: `${invNo(bl.num)}.pdf`, content: pdf }] } : {}) };
   const ok = await sendMail(env, bl.bill_email, m.subject, m.text, env.MAIL_TO, extra);
   if (ok && env.MAIL_TO && bl.bill_email.toLowerCase() !== String(env.MAIL_TO).toLowerCase()) await sendMail(env, env.MAIL_TO, `[Copy] ${m.subject} (sent to ${bl.bill_name})`, [`Sent to ${bl.bill_name} <${bl.bill_email}> on ${new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })}.`, '', '----- What they received -----', '', m.text].join('\n'), '', pdf ? { attachments: extra.attachments } : {});
   return ok;

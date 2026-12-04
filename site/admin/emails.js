@@ -8,12 +8,11 @@
     if (!cur) {
       var groups = {}; L.forEach(function (x) { (groups[x.group] = groups[x.group] || []).push(x); });
       b.innerHTML = '<p class="mute" style="margin:0 0 6px">The emails the site sends by itself. Tap one to change its wording or timing. Every email to a customer still sends you a copy.</p>' +
-        Object.keys(groups).map(function (g) { return '<h3 class="emg">' + E(g) + '</h3><ul class="list">' + groups[g].map(function (x) { return '<li class="emi" data-em="' + x.k + '" tabindex="0"><span><b>' + E(x.title) + (x.edited ? ' <span class="pill mute">edited</span>' : '') + '</b><small>' + E(x.on ? x.when : 'Turned off') + '</small></span><span class="esw' + (x.on ? '' : ' off') + '" aria-hidden="true"></span></li>'; }).join('') + '</ul>'; }).join('') +
-        '<p class="mute sm">Invoice and report emails come next.</p>';
+        Object.keys(groups).map(function (g) { return '<h3 class="emg">' + E(g) + '</h3><ul class="list">' + groups[g].map(function (x) { return '<li class="emi" data-em="' + x.k + '" tabindex="0"><span><b>' + E(x.title) + (x.edited ? ' <span class="pill mute">edited</span>' : '') + '</b><small>' + E(x.on ? x.when : 'Turned off') + '</small></span>' + (x.fixed ? '<span class="pill mute">Always sent</span>' : '<span class="esw' + (x.on ? '' : ' off') + '" aria-hidden="true"></span>') + '</li>'; }).join('') + '</ul>'; }).join('') ;
       return;
     }
     var x = cur;
-    b.innerHTML = '<div class="row" style="justify-content:space-between;align-items:center"><h3 style="margin:0">' + E(x.title) + '</h3><span class="row" style="gap:8px;align-items:center"><span class="sm">Send this email</span>' + sw(x.on, 'em_on') + '</span></div>' +
+    b.innerHTML = '<div class="row" style="justify-content:space-between;align-items:center"><h3 style="margin:0">' + E(x.title) + '</h3>' + (x.fixed ? '<span class="pill mute">Always sent</span>' : '<span class="row" style="gap:8px;align-items:center"><span class="sm">Send this email</span>' + sw(x.on, 'em_on') + '</span>') + '</div>' +
       (x.note ? '<p class="mute sm" style="margin:4px 0">' + E(x.note) + '</p>' : '') +
       (x.days ? '<label for="em_days">When</label><div class="row" style="align-items:center;gap:8px"><input id="em_days" inputmode="numeric" style="width:70px" value="' + x.days_now + '"><span>' + E(x.days.label) + '</span></div>' : '<p class="sm" style="margin:6px 0"><b>When:</b> ' + E(x.when) + '</p>') +
       '<label for="em_s">Subject</label><input id="em_s" maxlength="200" value="' + E(x.subject) + '">' +
@@ -25,8 +24,8 @@
     var last = $('em_b');
     ['em_s', 'em_b', 'em_x'].forEach(function (id) { if ($(id)) $(id).addEventListener('focus', function () { last = $(id); }); });
     b.querySelectorAll('.emchip').forEach(function (c) { c.onclick = function () { var t = last, v = '{' + c.getAttribute('data-v') + '}', s = t.selectionStart == null ? t.value.length : t.selectionStart, e = t.selectionEnd == null ? s : t.selectionEnd; t.value = t.value.slice(0, s) + v + t.value.slice(e); t.focus(); t.selectionStart = t.selectionEnd = s + v.length; }; });
-    $('em_on').onclick = function () { var on = this.classList.toggle('off') === false; this.setAttribute('aria-checked', String(on)); };
-    var body = function () { return { k: x.k, on: !$('em_on').classList.contains('off'), days: x.days ? Number($('em_days').value) : undefined, subject: $('em_s').value, body: $('em_b').value, extra: $('em_x') ? $('em_x').value : undefined }; };
+    if ($('em_on')) $('em_on').onclick = function () { var on = this.classList.toggle('off') === false; this.setAttribute('aria-checked', String(on)); };
+    var body = function () { return { k: x.k, on: x.fixed || !$('em_on').classList.contains('off'), days: x.days ? Number($('em_days').value) : undefined, subject: $('em_s').value, body: $('em_b').value, extra: $('em_x') ? $('em_x').value : undefined }; };
     var msg = function (t, err) { $('em_m').className = 'msg' + (err ? ' err' : ''); $('em_m').textContent = t; };
     var show = function (j) { $('em_view').innerHTML = '<div class="empv"><div class="mute sm">Preview, filled in for ' + E(j.to) + '</div><b>' + E(j.subject) + '</b><div style="white-space:pre-wrap;margin-top:6px">' + E(j.text) + '</div></div>'; };
     $('em_pv').onclick = function () { msg('Loading…'); OW.api('/admin/api/email-preview', body()).then(function (j) { if (!j.ok) return msg(j.error, true); msg(''); show(j); }); };

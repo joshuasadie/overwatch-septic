@@ -87,7 +87,7 @@ ok(sv.ok && L.visits[0].status === 'done', 'saving the inspection that day marks
 env.MAIL_TO = 'joshua@overwatchseptic.com';
 let E = await J(await adm('/admin/api/emails'));
 const first0 = E.emails.find(x => x.k === 'visit_first');
-ok(E.ok && E.emails.length === 5 && first0.days_now === 2 && !first0.edited, 'the emails page lists the visit emails with their timing');
+ok(E.ok && E.emails.filter(x => x.group === 'Visits').length === 5 && first0.days_now === 2 && !first0.edited, 'the emails page lists the visit emails with their timing');
 let sv2 = await J(await adm('/admin/api/emails', { k: 'visit_remind', on: true, days: 3, subject: 'x', body: 'y' }));
 ok(!sv2.ok && /after the pump-off request/.test(sv2.error), 'the reminder cannot go before the first email');
 sv2 = await J(await adm('/admin/api/emails', { k: 'visit_first', on: true, days: 4, subject: 'Visit {visit date}: pump off {turn off when}', body: 'Hey {first name}, see you {visit date and time}. {turn off day}, pump off please. {bogus}' }));
@@ -107,4 +107,12 @@ await runDaily(env, at(addDays(today, 5)));
 ok(toCy4().length === 1, 'a turned-off reminder is not sent');
 sv2 = await J(await adm('/admin/api/emails', { k: 'visit_first', reset: true }));
 ok(sv2.ok && sv2.emails.find(x => x.k === 'visit_first').days_now === 2 && !sv2.emails.find(x => x.k === 'visit_first').edited, 'back to original restores the wording and timing');
+// invoice and report emails: wording you save is what goes out; ones that must reach the owner cannot be turned off
+E = await J(await adm('/admin/api/emails'));
+const ro = E.emails.find(x => x.k === 'report_owner');
+ok(E.emails.length === 13 && ro.fixed && E.emails.find(x => x.k === 'bill_remind').days_now === 15, 'the invoice and report emails are listed; the owner report is always on');
+sv2 = await J(await adm('/admin/api/emails', { k: 'report_owner', on: false, subject: 'Your report for {visit date}', body: 'Hi {name}, here is your report from {visit date}.\n\n{payment due}\n\nThanks, Josh' }));
+ok(sv2.ok && sv2.emails.find(x => x.k === 'report_owner').on === true, 'the owner report cannot be turned off');
+const pv2 = await J(await adm('/admin/api/email-preview', { k: 'bill_remind', days: 20, subject: 'Reminder: {invoice number}', body: 'Hi {name}, {invoice number} {due status}.\n\n{pay online}' }));
+ok(pv2.ok && /^Reminder: INV-/.test(pv2.subject) && /Pay online: https:/.test(pv2.text), 'invoice email preview uses sample details');
 console.log(fail ? fail + ' FAILED' : 'ALL PASSED'); process.exit(fail ? 1 : 0);
