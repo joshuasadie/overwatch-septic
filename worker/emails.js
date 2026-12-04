@@ -30,7 +30,7 @@ export const DEFS = [
     body: "Hi {first name},\n\nMy visit on {visit date} is canceled.\n\n{pump back on}\n\nI'll be in touch to set a new date.\n\n{signature}",
     extra: { k: 'pump back on', label: 'Pump paragraph', def: 'If you turned off the pump to your drain field, please turn it back on now (switch the H-O-A switch to AUTO, or turn its breaker back on).' } },
   // ---- invoices to customers (agreement and repair invoices). Their timing follows your agreement, so only the wording and on/off change here.
-  { k: 'inv_daily', group: 'Invoices', title: 'Invoice reminder (first week)', when: 'Once a day for the first week after billing, while unpaid', vars: INV_VARS,
+  { k: 'inv_daily', group: 'Invoices', title: 'Invoice reminder (first week)', when: 'Once a day for a week, starting the day after billing (invoices are due on receipt), while unpaid', vars: INV_VARS,
     note: 'To customers with an unpaid agreement, visit or repair invoice.',
     subject: 'Reminder: your septic invoice ({amount})',
     body: 'Hello {name},\n\nYour invoice of {amount} for the {what} has not been paid yet.\n{after payment}\n\nPay here: {pay link}\n\nIf you already paid, or have a question, reply to this email.\n\nOverwatch Septic, LLC' },
