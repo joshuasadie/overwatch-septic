@@ -31,6 +31,7 @@ const hook = async (type, obj, goodSig = true) => {
   return call('/stripe/webhook', { method: 'POST', headers: { 'stripe-signature': `t=${t},v1=${mac}` }, body: raw });
 };
 const day0 = new Date(`${etDate()}T16:00:00Z`), at = n => new Date(day0.getTime() + n * 864e5);
+const wk = n => { while ([0, 6].includes(new Date(etDate(at(n)) + 'T12:00:00Z').getUTCDay())) n++; return n; }; // the first weekday on or after day n
 const invs = async () => (await J(await adm('/admin/api/invoices'))).invoices;
 const emailsTo = a => sent.filter(m => m.to[0] === a);
 
@@ -101,7 +102,7 @@ const rep = async (date, amount) => { const x = await J(await adm('/admin/api/re
 sent.length = 0; const rA = await rep('2026-10-20', '250'); ok(rA.fin.ok && rA.fin.invoice, 'report finished: $250 invoice');
 { const cp = emailsTo('joshua@overwatchseptic.com').find(m => /^\[Copy\] Invoice: \$250\.00 for your septic visit \(sent to /.test(m.subject)); ok(cp && /What they received/.test(cp.text) && /Pay here:/.test(cp.text), 'you get a copy of the invoice email'); }
 { sent.length = 0; await runDaily(env, new Date(`${addDays(etDate(), 1)}T16:00:00Z`)); ok(!emailsTo('joshua@overwatchseptic.com').some(m => /Reminder: your septic invoice/.test(m.subject)), 'due on receipt: no reminder the day after billing'); }
-{ sent.length = 0; await runDaily(env, new Date(`${addDays(etDate(), 2)}T16:00:00Z`)); ok(emailsTo('joshua@overwatchseptic.com').some(m => /^\[Copy\] Reminder: your septic invoice/.test(m.subject)), 'reminders start after the first day late, and you get a copy of each'); }
+{ sent.length = 0; let dd = 2; while ([0, 6].includes(new Date(addDays(etDate(), dd) + 'T12:00:00Z').getUTCDay())) dd++; await runDaily(env, new Date(`${addDays(etDate(), dd)}T16:00:00Z`)); ok(emailsTo('joshua@overwatchseptic.com').some(m => /^\[Copy\] Reminder: your septic invoice/.test(m.subject)), 'reminders start after the first day late, and you get a copy of each'); }
 j = await J(await me()); ok(j.reports.find(x => x.id === rA.id).locked === true && !j.reports.find(x => x.id === rA.id).readings, 'portal: report is locked, no readings leaked');
 ok((await me('/portal/api/reports/' + rA.id + '/pdf')).status === 404, 'locked report PDF refused');
 ok((await adm('/admin/api/report-notify', { id: rA.id })).status === 400, 'admin cannot email a held report');
@@ -141,7 +142,7 @@ let count = 0;
 for (let d = 1; d <= 14; d++) { await runDaily(env, at(d)); }
 const rem = emailsTo('ann@home.com').filter(m => /Reminder: your septic invoice/.test(m.subject)); ok(rem.length === 7, 'seven daily reminders on days 1 to 7 (got ' + rem.length + ')');
 await runDaily(env, at(14)); ok(emailsTo('ann@home.com').filter(m => !/inspection report/.test(m.subject)).length === 7, 'no payment emails on days 8 to 14 (a report copy may go by day 25)');
-await runDaily(env, at(15)); await runDaily(env, at(15)); ok(emailsTo('ann@home.com').filter(m => /due on/.test(m.subject)).length === 1, 'one plain reminder on day 15, not repeated');
+{ const w = wk(15); await runDaily(env, at(w)); await runDaily(env, at(w)); } ok(emailsTo('ann@home.com').filter(m => /due on/.test(m.subject)).length === 1, 'one plain reminder on day 15, not repeated');
 for (let d = 16; d <= 29; d++) await runDaily(env, at(d)); ok((await invs()).find(x => x.id === ie).notice_state === 'none', 'nothing happens before day 30');
 sent.length = 0; await runDaily(env, at(30));
 ok((await invs()).find(x => x.id === ie).notice_state === 'drafted' && emailsTo('joshua@overwatchseptic.com').some(m => /ready for your OK/.test(m.subject)), 'day 30: notice drafted, you are alerted');
@@ -154,7 +155,7 @@ sent.length = 0; ok((await sendNotice(env, 'joshua@overwatchseptic.com', ie, 'no
 ok(emailsTo('ann@home.com').length === 1 && emailsTo('eh@chatham.gov').length === 1, 'owner and county both notified');
 let ine = (await invs()).find(x => x.id === ie); ok(ine.notice_state === 'sent' && ine.term_date === addDays(etDate(at(30)), 30) && ine.tracking === '9407 1000 0000', 'termination date is 30 days out: ' + ine.term_date);
 ok((await adm('/admin/api/invoice-notice', { id: ie })).status === 400, 'cannot send the notice twice');
-sent.length = 0; await runDaily(env, at(44)); ok(emailsTo('ann@home.com').length === 1, 'weekly reminder while the notice runs');
+sent.length = 0; await runDaily(env, at(wk(44))); ok(emailsTo('ann@home.com').length === 1, 'weekly reminder while the notice runs');
 sent.length = 0; await runDaily(env, at(60));
 ok((await invs()).find(x => x.id === ie).notice_state === 'final_drafted' && emailsTo('joshua@overwatchseptic.com').some(m => /Final notice ready/.test(m.subject)), 'day 60: final notice drafted for your OK');
 ok(emailsTo('eh@chatham.gov').length === 0, 'county not told until you approve');

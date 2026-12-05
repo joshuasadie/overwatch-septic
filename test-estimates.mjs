@@ -75,8 +75,9 @@ ok((await J(await annP('/portal/api/me'))).invoices.some(i => i.kind === 'repair
 ok((await J(await adm('/admin/api/invoices'))).invoices.some(i => i.kind === 'repair' && i.est_no === 'EST-00101'), 'admin invoice list shows the estimate number');
 // unpaid repair: reminders but never a termination notice
 const day = n => new Date(new Date(inv.created_date + 'T17:00:00Z').getTime() + n * 864e5);
-sent.length = 0; await runDaily(env, day(2)); ok(sent.some(m => /Reminder/.test(m.subject) && !/agreement/i.test(m.text) && !/report/i.test(m.text)), 'repair reminder has no agreement or report wording');
-sent.length = 0; await runDaily(env, day(16)); ok(sent.some(m => /past due/.test(m.subject) && !/terminat/i.test(m.text)), 'day 15 notice has no termination wording');
+const wd = n => { while ([0, 6].includes(day(n).getUTCDay())) n++; return n; }; // reminders go on weekdays only
+sent.length = 0; await runDaily(env, day(wd(2))); ok(sent.some(m => /Reminder/.test(m.subject) && !/agreement/i.test(m.text) && !/report/i.test(m.text)), 'repair reminder has no agreement or report wording');
+sent.length = 0; await runDaily(env, day(wd(16))); ok(sent.some(m => /past due/.test(m.subject) && !/terminat/i.test(m.text)), 'day 15 notice has no termination wording');
 sent.length = 0; await runDaily(env, day(31)); const i2 = sql.prepare('SELECT notice_state FROM invoices WHERE id = ?').get(inv.id);
 ok(i2.notice_state === 'alerted' && sent.some(m => /Repair invoice unpaid 30 days/.test(m.subject)) && !sent.some(m => /terminat/i.test(m.subject + m.text)), 'day 30 alerts you; no termination notice is drafted');
 await adm('/admin/api/invoice-paid', { id: inv.id }); await adm('/admin/api/invoice-release', { id: inv.id });
