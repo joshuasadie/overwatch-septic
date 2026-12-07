@@ -4,7 +4,7 @@
 import { clean } from './lib.js';
 
 const VISIT_VARS = ['first name', 'address', 'visit date', 'visit day', 'visit date and time', 'turn off day', 'turn off when', 'your note', 'call me', 'your phone', 'first email days', 'moved', 'signature'];
-const INV_VARS = ['name', 'amount', 'what', 'pay link', 'notice date', 'after payment'];
+const INV_VARS = ['name', 'amount', 'what', 'pay link', 'pay by check', 'invoice number', 'notice date', 'after payment'];
 const BILL_VARS = ['name', 'invoice number', 'amount', 'for job', 'job in brackets', 'job dash', 'due', 'due status', 'pay online', 'pay by check', 'signature'];
 export const DEFS = [
   { k: 'visit_first', group: 'Visits', title: 'Pump-off request', days: { def: 2, min: 2, max: 14, label: 'days before the visit, with the morning run (about 7 AM)' },
@@ -33,18 +33,18 @@ export const DEFS = [
   { k: 'inv_daily', group: 'Invoices', title: 'Invoice reminder (first week)', when: 'Once a day for a week, starting the day after billing (invoices are due on receipt), while unpaid', vars: INV_VARS,
     note: 'To customers with an unpaid agreement, visit or repair invoice.',
     subject: 'Reminder: your septic invoice ({amount})',
-    body: 'Hello {name},\n\nYour invoice of {amount} for the {what} has not been paid yet.\n{after payment}\n\nPay here: {pay link}\n\nIf you already paid, or have a question, reply to this email.\n\nOverwatch Septic, LLC' },
+    body: 'Hello {name},\n\nYour invoice of {amount} for the {what} has not been paid yet.\n{after payment}\n\nPay here: {pay link}\n{pay by check}\n\nIf you already paid, or have a question, reply to this email.\n\nOverwatch Septic, LLC' },
   { k: 'inv_15', group: 'Invoices', title: '15-day reminder (agreement)', when: '15 days after billing, while unpaid', vars: INV_VARS,
     note: 'For agreement and visit invoices. Your agreement sends a notice at 30 days, so this warns them first.',
     subject: 'Your invoice is due on {notice date}',
-    body: 'Hello {name},\n\nYour invoice of {amount} for the {what} has not been paid. If it is still unpaid thirty days after billing, on {notice date}, we will send a written notice that your agreement may be terminated, with a copy to your county health department.\n\nPay here: {pay link}\n\nIf you already paid, or have a question, reply to this email.\n\nOverwatch Septic, LLC' },
+    body: 'Hello {name},\n\nYour invoice of {amount} for the {what} has not been paid. If it is still unpaid thirty days after billing, on {notice date}, we will send a written notice that your agreement may be terminated, with a copy to your county health department.\n\nPay here: {pay link}\n{pay by check}\n\nIf you already paid, or have a question, reply to this email.\n\nOverwatch Septic, LLC' },
   { k: 'inv_15_repair', group: 'Invoices', title: '15-day reminder (repair)', when: '15 days after billing, while unpaid', vars: INV_VARS,
     note: 'For repair invoices. No notice goes to the county for repair work.',
     subject: 'Your invoice is past due ({amount})',
-    body: 'Hello {name},\n\nYour invoice of {amount} for the {what} has not been paid yet.\n\nPay here: {pay link}\n\nIf you already paid, or have a question, reply to this email.\n\nOverwatch Septic, LLC' },
+    body: 'Hello {name},\n\nYour invoice of {amount} for the {what} has not been paid yet.\n\nPay here: {pay link}\n{pay by check}\n\nIf you already paid, or have a question, reply to this email.\n\nOverwatch Septic, LLC' },
   { k: 'inv_notice', group: 'Invoices', title: 'Weekly reminder after the notice', when: 'Once a week after the notice of intent to terminate, until the end date', vars: INV_VARS.concat(['end date']),
     subject: 'Reminder: agreement ends {end date}',
-    body: 'Hello {name},\n\nYour invoice of {amount} for the {what} is still unpaid. Your agreement will end on {end date} unless we receive payment before then.\n\nPay here: {pay link}\n\nIf you already paid, or have a question, reply to this email.\n\nOverwatch Septic, LLC' },
+    body: 'Hello {name},\n\nYour invoice of {amount} for the {what} is still unpaid. Your agreement will end on {end date} unless we receive payment before then.\n\nPay here: {pay link}\n{pay by check}\n\nIf you already paid, or have a question, reply to this email.\n\nOverwatch Septic, LLC' },
   // ---- invoices you make for anyone (Jack and other contacts)
   { k: 'bill_send', group: 'Invoices', title: 'Invoice to a contact', when: 'When you press Send on an invoice', fixed: true, vars: BILL_VARS,
     note: 'The invoice PDF is attached. The pay-online and check lines only show when that way to pay is ticked on the invoice.',
@@ -131,7 +131,7 @@ export async function saveEmail(env, who, b) {
 // sample blanks for a preview or test of the invoice and report emails, using a real customer's name when there is one
 export function sampleVars(k, c, env, origin) {
   const name = (c && c.name) || 'Ann Home', link = origin + '/pay/sample';
-  if (k.startsWith('inv_')) return { name, amount: '$250.00', what: 'inspection visit on Dec 3, 2026', 'pay link': link, 'notice date': 'January 2, 2027', 'after payment': 'Your visit report is available after payment clears.', 'end date': 'January 17, 2027' };
+  if (k.startsWith('inv_')) return { name, amount: '$250.00', what: 'inspection visit on Dec 3, 2026', 'pay link': link, 'pay by check': 'Or mail a check payable to Overwatch Septic, LLC to 374 Hubert Herndon Rd, Chapel Hill, NC 27516. Please write INV-00112 on the check.', 'invoice number': 'INV-00112', 'notice date': 'January 2, 2027', 'after payment': 'Your visit report is available after payment clears.', 'end date': 'January 17, 2027' };
   if (k.startsWith('bill_')) return { name: 'Jack', 'invoice number': 'INV-00101', amount: '$2,500.00', 'for job': ' for Williams Bros. Trucking, New Hill', 'job in brackets': ' (Williams Bros. Trucking, New Hill)', 'job dash': ' – Williams Bros. Trucking, New Hill', due: 'It is due January 2, 2027.', 'due status': 'is due January 2, 2027', 'pay online': 'Pay online: ' + link, 'pay by check': 'Or mail a check payable to Overwatch Septic, LLC, with the invoice number.', signature: 'Joshua Klein\nOverwatch Septic, LLC | Septic O&M\nJoshua@OverwatchSeptic.com | 919-525-1455\nhttps://overwatchseptic.com/' };
   if (k === 'report_owner') return { name, 'visit date': '2026-12-03', where: 'below', portal: 'You can also sign in to your customer portal: ' + origin + '/login/', 'payment due': '' };
   return { name, 'portal link': origin + '/login/' };

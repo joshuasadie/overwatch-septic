@@ -3,6 +3,8 @@ import { countyInspectionHtml, ownerReportEmailHtml } from './inspection.js';
 import { reply, clean, id, rand, sha, siteOrigin, sendMail, esc, ensureSchema } from './lib.js';
 import { invNo, mailBill } from './bills.js';
 import { getEmails, render, cfg, textHtml } from './emails.js';
+import { invoicePdf } from './invoicepdf.js';
+import { BUSINESS } from './estimates.js';
 
 export const HOLD_DAYS = 3, NOTICE_DAYS = 30;
 export const money = c => '$' + (c / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
@@ -37,8 +39,8 @@ const niceDate = s => new Date(s + 'T12:00:00Z').toLocaleDateString('en-US', { m
 
 const audit = (env, who, action, target, detail = '') => env.DB.prepare('INSERT INTO audit (at, who, action, target, detail) VALUES (?, ?, ?, ?, ?)').bind(new Date().toISOString(), who, action, target, detail).run();
 // Send a billing email to the customer, then a copy to you ("[Copy] ..."), so you have a receipt of what they were sent.
-async function billMail(env, to, name, subject, text) {
-  const ok = await sendMail(env, to, subject, text, env.MAIL_TO);
+async function billMail(env, to, name, subject, text, extra = {}) {
+  const ok = await sendMail(env, to, subject, text, env.MAIL_TO, extra);
   if (ok && env.MAIL_TO && to.toLowerCase() !== String(env.MAIL_TO).toLowerCase()) await sendMail(env, env.MAIL_TO, `[Copy] ${subject} (sent to ${name})`, [`Sent to ${name} <${to}> on ${new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })}.`, '', '----- What they received -----', '', text].join('\n'));
   return ok;
 }
@@ -53,6 +55,26 @@ const payLink = (env, inv) => `${siteOrigin(env)}/pay/${inv.id}`;
 const getCounty = async (env, name) => { const r = await env.DB.prepare('SELECT email FROM counties WHERE name = ?').bind(String(name || '').trim().toLowerCase()).first(); return r ? r.email : ''; };
 
 // ---- invoices
+// a customer invoice's number (INV-), given the first time it is needed
+export async function invNumber(env, inv) {
+  const r = await env.DB.prepare('SELECT num FROM invoice_nums WHERE invoice_id = ?').bind(inv.id).first(); if (r) return r.num;
+  await env.DB.prepare("INSERT OR IGNORE INTO counters (name, next) VALUES ('inv', 101)").run();
+  const n = Number((await env.DB.prepare("UPDATE counters SET next = next + 1 WHERE name = 'inv' RETURNING next").first()).next) - 1;
+  await env.DB.prepare('INSERT OR IGNORE INTO invoice_nums (invoice_id, num) VALUES (?, ?)').bind(inv.id, n).run();
+  return (await env.DB.prepare('SELECT num FROM invoice_nums WHERE invoice_id = ?').bind(inv.id).first()).num;
+}
+// people on the account ticked "Copy on invoices", other than the one it is sent to
+export async function invoiceCopies(env, customerId, to) {
+  const rows = (await env.DB.prepare("SELECT p.email FROM customer_contacts p JOIN contact_copy k ON k.contact_id = p.id WHERE p.customer_id = ? AND k.invoices = 1 AND p.email != ''").bind(customerId).all()).results;
+  return [...new Set(rows.map(r => r.email.toLowerCase()))].filter(e => e !== String(to || '').toLowerCase()).slice(0, 5);
+}
+const checkLine = no => `Or mail a check payable to ${BUSINESS.name} to ${BUSINESS.address}. Please write ${no} on the check.`;
+// the invoice PDF, attached to the invoice email and its reminders
+async function invoiceFiles(env, inv, c, what) {
+  const no = invNo(await invNumber(env, inv));
+  const pdf = invoicePdf({ no, date: niceDate(inv.created_date), due: 'Due on receipt', billName: c.name, billAddress: c.address, lines: [[what.charAt(0).toUpperCase() + what.slice(1), money(inv.amount_cents)]], total: money(inv.amount_cents), payUrl: payLink(env, inv) });
+  return { no, attachments: [{ filename: `${no}.pdf`, content: pdf }] };
+}
 export async function createInvoice(env, who, customer, kind, refId, cents, now = new Date()) {
   const iid = id(), date = etDate(now);
   await env.DB.prepare('INSERT INTO invoices (id, customer_id, kind, ref_id, amount_cents, created_at, created_date) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(iid, customer.id, kind, refId, cents, now.toISOString(), date).run();
@@ -60,7 +82,8 @@ export async function createInvoice(env, who, customer, kind, refId, cents, now 
   const inv = { id: iid, kind, created_date: date, amount_cents: cents, ref_id: refId };
   const what = label(inv, await refDate(env, inv));
   const note = kind === 'origination' ? 'Your signed agreement will be available in your customer portal once payment has cleared.' : kind === 'repair' ? 'Thank you for approving this work.' : 'Your visit report will be available in your customer portal once payment has cleared.';
-  const emailed = await billMail(env, customer.email, customer.name, `Invoice: ${money(cents)} for your septic ${kind === 'origination' ? 'agreement' : kind === 'repair' ? 'repair work' : 'visit'}`, [`Hello ${customer.name},`, '', `Your invoice for the ${what} is ${money(cents)}. Payment is due on receipt.`, '', `Pay here: ${payLink(env, inv)}`, '', note, 'Payment is confirmed about three business days after you pay.', '', 'Overwatch Septic, LLC'].join('\n'));
+  const f = await invoiceFiles(env, inv, customer, what);
+  const emailed = await billMail(env, customer.email, customer.name, `Invoice: ${money(cents)} for your septic ${kind === 'origination' ? 'agreement' : kind === 'repair' ? 'repair work' : 'visit'}`, [`Hello ${customer.name},`, '', `Your invoice for the ${what} is ${money(cents)}. Payment is due on receipt. A PDF copy is attached.`, '', `Pay here: ${payLink(env, inv)}`, '', checkLine(f.no), '', note, 'Payment is confirmed about three business days after you pay.', '', 'Overwatch Septic, LLC'].join('\n'), { attachments: f.attachments, cc: await invoiceCopies(env, customer.id, customer.email) });
   return { id: iid, emailed };
 }
 
@@ -283,7 +306,7 @@ export async function runDaily(env, now = new Date()) {
     }
     const what = label(inv, await refDate(env, inv)), link = payLink(env, inv), amt = money(inv.amount_cents);
     const V = { name: c.name, amount: amt, what, 'pay link': link, 'notice date': niceDate(addDays(inv.created_date, 30)), 'after payment': inv.kind === 'origination' ? 'Your signed agreement is available after payment clears.' : inv.kind === 'repair' ? '' : 'Your visit report is available after payment clears.', 'end date': inv.term_date ? niceDate(inv.term_date) : '' };
-    const remind = async (k, set) => { const m = render(saved, k, V); if (m) await billMail(env, c.email, c.name, m.subject, m.text); await env.DB.prepare(`UPDATE invoices SET ${set}, last_reminder_date = ? WHERE id = ?`).bind(today, inv.id).run(); acted++; };
+    const remind = async (k, set) => { const f = await invoiceFiles(env, inv, c, what); V['pay by check'] = checkLine(f.no); V['invoice number'] = f.no; const m = render(saved, k, V); if (m) await billMail(env, c.email, c.name, m.subject, m.text, { attachments: f.attachments, cc: await invoiceCopies(env, inv.customer_id, c.email) }); await env.DB.prepare(`UPDATE invoices SET ${set}, last_reminder_date = ? WHERE id = ?`).bind(today, inv.id).run(); acted++; };
     if (inv.kind === 'repair') {
       // Repair invoices are not agreement fees: no termination notice. Remind, and tell Josh at 30 days.
       if (inv.notice_state === 'none' && age >= 30) { await env.DB.prepare("UPDATE invoices SET notice_state = 'alerted' WHERE id = ?").bind(inv.id).run(); await alertOwner(env, 'Repair invoice unpaid 30 days', `${c.name}'s ${amt} invoice for the ${what} is unpaid 30 days. No notice goes to the county for repair work. Follow up with the customer.`); acted++; }

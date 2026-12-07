@@ -98,10 +98,17 @@ j = await J(await call('/api/contract/' + t1)); ok(j.contract.locked === false &
 
 // refund during the hold stops release
 const rep = async (date, amount) => { const x = await J(await adm('/admin/api/report', { customer_id: cid, visit_date: date, readings: { pump_min: 4.2, sludge_in: 9 }, checks: [{ label: 'Alarm', status: 'pass' }] })); return { id: x.id, fin: await J(await adm('/admin/api/report-finish', { id: x.id, amount })) }; };
+ok((await J(await adm('/admin/api/customer-contact', { customer_id: cid, name: 'Bob Home', role: 'Co-owner', email: 'bob@home.com', copy_invoices: true }))).ok, 'a second person is copied on invoices');
 sent.length = 0; const rA = await rep('2026-10-20', '250'); ok(rA.fin.ok && rA.fin.invoice, 'report finished: $250 invoice');
+{ const inv = emailsTo('ann@home.com').find(m => /^Invoice: \$250\.00/.test(m.subject)), pdf = inv && inv.attachments && inv.attachments[0];
+  const raw = pdf ? atob(pdf.content) : '';
+  ok(inv && inv.cc && inv.cc[0] === 'bob@home.com' && /^INV-\d{5}\.pdf$/.test(pdf.filename) && raw.startsWith('%PDF-1.4') && raw.includes('%%EOF') && raw.includes('Total due') && raw.includes('$250.00'), 'invoice email: PDF attached, second person copied');
+  ok(/Or mail a check payable to Overwatch Septic, LLC to 374 Hubert Herndon Rd/.test(inv.text) && inv.text.includes(pdf.filename.replace('.pdf', '')), 'invoice email: how to pay by check, with the invoice number');
+  const row = (await invs()).find(x => x.id === rA.fin.invoice); ok(row.inv_no === pdf.filename.replace('.pdf', ''), 'the admin invoice list shows the same INV number'); }
 { const cp = emailsTo('joshua@overwatchseptic.com').find(m => /^\[Copy\] Invoice: \$250\.00 for your septic visit \(sent to /.test(m.subject)); ok(cp && /What they received/.test(cp.text) && /Pay here:/.test(cp.text), 'you get a copy of the invoice email'); }
 { sent.length = 0; await runDaily(env, new Date(`${addDays(etDate(), 1)}T16:00:00Z`)); ok(!emailsTo('joshua@overwatchseptic.com').some(m => /Reminder: your septic invoice/.test(m.subject)), 'due on receipt: no reminder the day after billing'); }
 { sent.length = 0; await runDaily(env, new Date(`${addDays(etDate(), 2)}T16:00:00Z`)); ok(emailsTo('joshua@overwatchseptic.com').some(m => /^\[Copy\] Reminder: your septic invoice/.test(m.subject)), 'reminders start after the first day late, and you get a copy of each'); }
+{ const rm = emailsTo('ann@home.com').find(m => /Reminder: your septic invoice/.test(m.subject)); ok(rm && rm.cc && rm.cc[0] === 'bob@home.com' && rm.attachments && /^INV-/.test(rm.attachments[0].filename) && /mail a check/.test(rm.text), 'reminders: PDF, check line, and the copied person'); }
 j = await J(await me()); ok(j.reports.find(x => x.id === rA.id).locked === true && !j.reports.find(x => x.id === rA.id).readings, 'portal: report is locked, no readings leaked');
 ok((await me('/portal/api/reports/' + rA.id + '/pdf')).status === 404, 'locked report PDF refused');
 ok((await adm('/admin/api/report-notify', { id: rA.id })).status === 400, 'admin cannot email a held report');
