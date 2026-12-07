@@ -1,6 +1,6 @@
 // Admin API (Cloudflare Access protected): customers, contracts, reports.
 import { schemaProblems, reply, clean, id, EMAIL, siteOrigin, sendMail, readJson, originOk, verifyAccess, ensureSchema } from './lib.js';
-import { createInvoice, markPaid, releaseInvoice, releaseReport, sendCountyReport, sendNotice, noticeDrafts, toCents, etDate, daysBetween, reviewReports } from './billing.js';
+import { createInvoice, changeInvoiceAmount, resendInvoice, markPaid, releaseInvoice, releaseReport, sendCountyReport, sendNotice, noticeDrafts, toCents, etDate, daysBetween, reviewReports } from './billing.js';
 import { operatorOf, systemInfo, createInspection, saveSystem, attachInspections, uploadPhoto, servePhoto, deleteInspectionFiles } from './inspection.js';
 import { createContract, previewContract, resendContract, voidContract, countersign, publicView, signedSendInfo, sendSigned } from './contracts.js';
 import { listVisits, scheduleVisit, changeVisit, cancelVisit, previewEmail } from './visits.js';
@@ -29,9 +29,10 @@ const out = r => r.error ? reply({ ok: false, error: r.error }, r.status || 400)
 
 
 async function invoiceRows(env, where, bind) {
-  const rows = (await env.DB.prepare(`SELECT i.*, COALESCE(b.bill_name, c.name) AS customer_name, c.county AS customer_county, r.visit_date AS visit_date, e.num AS est_num, COALESCE(b.num, n.num) AS inv_num, b.job AS job, b.due_date AS due_date FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id LEFT JOIN bills b ON (i.kind = 'bill' AND b.invoice_id = i.id) LEFT JOIN invoice_nums n ON n.invoice_id = i.id LEFT JOIN reports r ON (i.kind = 'visit' AND r.id = i.ref_id) LEFT JOIN estimates e ON (i.kind = 'repair' AND e.id = i.ref_id) WHERE ${where} ORDER BY i.created_at DESC`).bind(...bind).all()).results;
-  const today = etDate();
-  return rows.map(i => ({ id: i.id, customer_id: i.customer_id, customer_name: i.customer_name, county: i.customer_county, kind: i.kind, ref_id: i.ref_id, visit_date: i.visit_date || '', est_no: i.est_num ? 'EST-' + String(i.est_num).padStart(5, '0') : '', inv_no: i.inv_num ? invNo(i.inv_num) : '', job: i.job || '', due_date: i.due_date || '', amount_cents: i.amount_cents, status: i.status, flag: i.flag, paused: !!i.paused, created_date: i.created_date, age: daysBetween(i.created_date, today), release_date: i.release_date, released: !!i.released_at, notice_state: i.notice_state, term_date: i.term_date, tracking: i.tracking, note: i.note, reminders: i.reminders }));
+  const rows = (await env.DB.prepare(`SELECT i.*, COALESCE(b.bill_name, c.name) AS customer_name, c.email AS customer_email, c.county AS customer_county, r.visit_date AS visit_date, e.num AS est_num, COALESCE(b.num, n.num) AS inv_num, COALESCE(x.last_sent_at, '') AS last_sent_at, COALESCE(x.reason, '') AS amt_reason, COALESCE(x.corrected, 0) AS corrected, b.job AS job, b.due_date AS due_date FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id LEFT JOIN bills b ON (i.kind = 'bill' AND b.invoice_id = i.id) LEFT JOIN invoice_nums n ON n.invoice_id = i.id LEFT JOIN invoice_extra x ON x.invoice_id = i.id LEFT JOIN reports r ON (i.kind = 'visit' AND r.id = i.ref_id) LEFT JOIN estimates e ON (i.kind = 'repair' AND e.id = i.ref_id) WHERE ${where} ORDER BY i.created_at DESC`).bind(...bind).all()).results;
+  const today = etDate(), copies = {};
+  for (const i of rows) if (i.kind !== 'bill' && i.status === 'open' && !(i.customer_id in copies)) copies[i.customer_id] = (await env.DB.prepare("SELECT p.name FROM customer_contacts p JOIN contact_copy k ON k.contact_id = p.id WHERE p.customer_id = ? AND k.invoices = 1 AND p.email != '' AND lower(p.email) != lower(?)").bind(i.customer_id, i.customer_email || '').all()).results.map(r => r.name);
+  return rows.map(i => ({ copies: copies[i.customer_id] || [], id: i.id, customer_id: i.customer_id, customer_name: i.customer_name, county: i.customer_county, kind: i.kind, ref_id: i.ref_id, visit_date: i.visit_date || '', est_no: i.est_num ? 'EST-' + String(i.est_num).padStart(5, '0') : '', inv_no: i.inv_num ? invNo(i.inv_num) : '', job: i.job || '', due_date: i.due_date || '', amount_cents: i.amount_cents, status: i.status, flag: i.flag, paused: !!i.paused, created_date: i.created_date, age: daysBetween(i.created_date, today), release_date: i.release_date, released: !!i.released_at, notice_state: i.notice_state, term_date: i.term_date, tracking: i.tracking, note: i.note, reminders: i.reminders, last_sent_at: i.last_sent_at, amt_reason: i.amt_reason, corrected: !!i.corrected }));
 }
 
 export const CONTACT_KINDS = ['Helper', 'Installer', 'Engineer', 'County', 'Realtor', 'Builder', 'Inspector', 'Referral', 'Lead', 'Customer', 'Other'];
@@ -274,6 +275,7 @@ export async function adminApi(request, env, path) {
   if (m && method === 'POST') { const j = await readJson(request, 65536); if (j.res) return j.res; return out(await ({ '': saveEstimate, '-send': sendEstimate, '-void': voidEstimate, '-invoice': invoiceEstimate })[m[1]](env, email, j.body)); }
   if (path === '/admin/api/case-item' && method === 'POST') { const j = await readJson(request, 16384); if (j.res) return j.res; return out(await saveItem(env, email, j.body)); }
   if (path === '/admin/api/invoices' && method === 'GET') return reply({ ok: true, invoices: await invoiceRows(env, "i.status = 'open' OR i.released_at = '' OR i.notice_state != 'none'", []), review: await reviewReports(env) });
+  if ((path === '/admin/api/invoice-amount' || path === '/admin/api/invoice-send') && method === 'POST') { const j = await readJson(request); if (j.res) return j.res; return out(await (path.endsWith('amount') ? changeInvoiceAmount : resendInvoice)(env, email, j.body)); }
   m = /^\/admin\/api\/invoice-(waive|paid|pause|release|notice|final)$/.exec(path);
   if (m && method === 'POST') {
     const j = await readJson(request); if (j.res) return j.res;

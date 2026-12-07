@@ -12,14 +12,14 @@ function wrap(text, size, width) {
   if (line) out.push(line); return out;
 }
 
-// d: { no, date, due, billName, billAddress, lines: [[desc, amount]], total, payUrl }
+// d: { no, date, due, billName, billAddress, lines: [[desc, amount]], total, payUrl, corrected, note }
 export function invoicePdf(d) {
   const ops = [], L = 54, R = 558;
   const text = (x, y, s, size = 11, bold = false) => ops.push(`BT /${bold ? 'F2' : 'F1'} ${size} Tf ${x.toFixed(1)} ${y.toFixed(1)} Td (${esc(s)}) Tj ET`);
   const right = (y, s, size = 11, bold = false) => text(R - W(s, size) * (bold ? 1.08 : 1), y, s, size, bold);
   const rule = (y, g = 0.8) => ops.push(`${g} G 0.7 w ${L} ${y} m ${R} ${y} l S 0 G`);
   let y = 740;
-  text(L, y, BUSINESS.name.toUpperCase(), 16, true); right(y, 'INVOICE', 16, true); y -= 18;
+  text(L, y, BUSINESS.name.toUpperCase(), 16, true); right(y, d.corrected ? 'CORRECTED INVOICE' : 'INVOICE', 16, true); y -= 18;
   const addr = BUSINESS.address.split(', '), city = addr.slice(1).join(', ');
   text(L, y, addr[0], 10.5); right(y, d.no, 10.5); y -= 14;
   text(L, y, city, 10.5); right(y, d.date, 10.5); y -= 14;
@@ -31,6 +31,7 @@ export function invoicePdf(d) {
   text(L, y, 'Description', 11, true); right(y, 'Amount', 11, true); y -= 8; rule(y);
   for (const [desc, amt] of d.lines) { y -= 16; const ls = wrap(desc, 11, 380); ls.forEach((l, i) => { if (i) y -= 14; text(L, y, l, 11); }); right(y, amt, 11); y -= 8; rule(y); }
   y -= 18; text(L, y, 'Total due', 12, true); right(y, d.total, 12, true); y -= 10; rule(y, 0.3);
+  if (d.corrected) { y -= 20; for (const l of wrap('This corrected invoice replaces the earlier one' + (d.note ? `. Reason: ${d.note}` : '') + '.', 10.5, 500)) { text(L, y, l, 10.5); y -= 14; } y += 14; }
   y -= 34; text(L, y, 'How to pay', 12, true); y -= 17;
   if (d.payUrl) { for (const l of wrap('Online: ' + d.payUrl, 10.5, 500)) { text(L, y, l, 10.5); y -= 14; } y -= 2; }
   for (const l of wrap(`By check: payable to ${BUSINESS.name}, mailed to ${BUSINESS.address}. Please write ${d.no} on the check.`, 10.5, 500)) { text(L, y, l, 10.5); y -= 14; }

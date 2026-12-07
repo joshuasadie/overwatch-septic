@@ -29,6 +29,13 @@
     if (i.notice_state === 'drafted') return ['Unpaid day ' + i.age + ', notice ready for your OK', 'bad'];
     return ['Unpaid, day ' + i.age + (i.paused ? ' (paused)' : ''), i.age >= 15 ? 'bad' : 'warn'];
   }
+  // change the amount of an unpaid customer invoice (inline, under its row)
+  function amtForm(i) {
+    var first = String(i.customer_name || '').split(' ')[0], cc = i.copies || [];
+    return '<tr><td colspan="5"><div class="card" style="margin:4px 0 8px"><b>Change the amount of ' + E(i.inv_no || 'this invoice') + '</b><div class="row" style="margin-top:8px;align-items:flex-end"><label style="flex:0 0 140px">New amount ($)<input id="amtV" inputmode="decimal" value="' + (i.amount_cents / 100).toFixed(2) + '"></label><label style="flex:1">Reason (shown on the corrected invoice, optional)<input id="amtR" maxlength="160" value="' + E(i.amt_reason || '') + '"></label></div>' +
+      '<label class="chk" style="display:flex;gap:8px;align-items:center;font-weight:400;margin-top:8px"><input type="checkbox" id="amtE" style="width:auto;min-height:0" checked> Email ' + E(first) + ' the corrected invoice (PDF attached, marked "Corrected")' + (cc.length ? ', with ' + E(cc.join(' and ')) + ' copied' : '') + '</label>' +
+      '<div class="row" style="margin-top:10px"><button class="b" id="amtGo" data-id="' + i.id + '">Save new amount</button><button class="b alt" id="amtNo">Cancel</button></div></div></td></tr>';
+  }
   function loadInvoices() {
     return OW.api('/admin/api/invoices').then(function (j) {
       if (!j.ok) return; var rows = j.invoices;
@@ -38,10 +45,10 @@
       $('it').innerHTML = rows.map(function (i) {
         var st = stateText(i), b = '';
         if (i.kind === 'bill') b += '<button class="b alt" data-bill="' + i.id + '">Open</button>' + (i.status === 'open' ? '<button class="b alt" data-iv="paid" data-id="' + i.id + '">Record payment</button>' : '');
-        else if (i.status === 'open') b += '<button class="b alt" data-iv="waive" data-id="' + i.id + '">Waive fee</button><button class="b alt" data-iv="paid" data-id="' + i.id + '">Mark paid</button><button class="b alt" data-iv="pause" data-id="' + i.id + '" data-p="' + (i.paused ? 0 : 1) + '">' + (i.paused ? 'Resume' : 'Pause') + '</button>';
+        else if (i.status === 'open') b += '<button class="b alt" data-iv="waive" data-id="' + i.id + '">Waive fee</button><button class="b alt" data-iv="paid" data-id="' + i.id + '">Mark paid</button><button class="b alt" data-iv="pause" data-id="' + i.id + '" data-p="' + (i.paused ? 0 : 1) + '">' + (i.paused ? 'Resume' : 'Pause') + '</button>' + (i.notice_state === 'none' ? '<button class="b alt" data-amt="' + i.id + '">Change amount</button>' : '') + '<button class="b alt" data-isend="' + i.id + '">Email invoice</button>';
         if (i.status === 'paid' && !i.released) b += '<button class="b alt" data-iv="release" data-id="' + i.id + '">Release now</button>';
         if (i.notice_state === 'drafted' || i.notice_state === 'final_drafted') b += '<button class="b" data-rv="' + i.id + '" data-kind="' + (i.notice_state === 'drafted' ? 'notice' : 'final') + '">Review notice</button>';
-        return '<tr><td>' + (i.kind === 'bill' ? '<b data-bill="' + i.id + '" style="cursor:pointer">' + E(i.customer_name) + '</b><br><small class="mute">not a customer</small>' : '<b class="pickc" data-cid="' + i.customer_id + '" style="cursor:pointer">' + E(i.customer_name) + '</b>') + '</td><td>' + E(OW.invFor(i)) + '</td><td>' + OW.money(i.amount_cents) + '</td><td><span class="pill ' + st[1] + '">' + E(st[0]) + '</span>' + (i.note ? '<br><small class="mute">' + E(i.note) + '</small>' : '') + '</td><td><span class="row">' + b + '</span></td></tr>';
+        return '<tr><td>' + (i.kind === 'bill' ? '<b data-bill="' + i.id + '" style="cursor:pointer">' + E(i.customer_name) + '</b><br><small class="mute">not a customer</small>' : '<b class="pickc" data-cid="' + i.customer_id + '" style="cursor:pointer">' + E(i.customer_name) + '</b>') + '</td><td>' + E(OW.invFor(i)) + '</td><td>' + OW.money(i.amount_cents) + '</td><td><span class="pill ' + st[1] + '">' + E(st[0]) + '</span>' + (i.note ? '<br><small class="mute">' + E(i.note) + '</small>' : '') + (i.corrected ? '<br><small class="mute">Amount changed' + (i.amt_reason ? ': ' + E(i.amt_reason) : '') + '</small>' : '') + (i.kind !== 'bill' && i.status === 'open' && i.last_sent_at ? '<br><small class="mute">Last emailed ' + E(OW.date(i.last_sent_at.slice(0, 10))) + '</small>' : '') + '</td><td><span class="row">' + b + '</span></td></tr>' + (S.amt === i.id ? amtForm(i) : '');
       }).join('') || '<tr><td colspan="5" class="mute">No open invoices.</td></tr>';
     });
   }
@@ -387,6 +394,10 @@
     var rv = t.closest('[data-rv]'); if (rv) return void review(rv.getAttribute('data-rv'), rv.getAttribute('data-kind'));
     var pc = t.closest('.pickc'); if (pc) return void select(pc.getAttribute('data-cid'));
     var cd = t.closest('[data-cdel]'); if (cd) { if (confirm('Remove this county?')) OW.api('/admin/api/county', { name: cd.getAttribute('data-cdel'), remove: true }).then(loadCounties); return; }
+    var am = t.closest('[data-amt]'); if (am) { S.amt = S.amt === am.getAttribute('data-amt') ? null : am.getAttribute('data-amt'); return void loadInvoices(); }
+    if (t.id === 'amtNo') { S.amt = null; return void loadInvoices(); }
+    if (t.id === 'amtGo') { t.disabled = true; return void OW.api('/admin/api/invoice-amount', { id: t.getAttribute('data-id'), amount: $('amtV').value, reason: $('amtR').value, email: $('amtE').checked }).then(function (j) { t.disabled = false; if (!j.ok) return fail(j); S.amt = null; OW.toast(j.emailed ? 'Amount changed. Corrected invoice emailed.' : $('amtE').checked ? 'Amount changed, but the email did not go out. Use Email invoice to try again.' : 'Amount changed.'); refresh(); }); }
+    var se = t.closest('[data-isend]'); if (se) { if (!confirm('Email this invoice again now? The PDF is attached and anyone set to be copied gets it too.')) return; se.disabled = true; return void OW.api('/admin/api/invoice-send', { id: se.getAttribute('data-isend') }).then(function (j) { se.disabled = false; j.ok ? OW.toast('Invoice emailed.') : fail(j); refresh(); }); }
     var iv = t.closest('[data-iv]');
     if (iv) {
       var act = iv.getAttribute('data-iv'), iid = iv.getAttribute('data-id');
