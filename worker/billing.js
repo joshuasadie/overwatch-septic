@@ -69,22 +69,67 @@ export async function invoiceCopies(env, customerId, to) {
   return [...new Set(rows.map(r => r.email.toLowerCase()))].filter(e => e !== String(to || '').toLowerCase()).slice(0, 5);
 }
 const checkLine = no => `Or mail a check payable to ${BUSINESS.name} to ${BUSINESS.address}. Please write ${no} on the check.`;
+// extra details for a customer invoice: a changed amount's reason, and when it was last emailed
+const invExtra = async (env, iid) => (await env.DB.prepare('SELECT * FROM invoice_extra WHERE invoice_id = ?').bind(iid).first()) || { reason: '', corrected: 0, last_sent_at: '' };
 // the invoice PDF, attached to the invoice email and its reminders
 async function invoiceFiles(env, inv, c, what) {
-  const no = invNo(await invNumber(env, inv));
-  const pdf = invoicePdf({ no, date: niceDate(inv.created_date), due: 'Due on receipt', billName: c.name, billAddress: c.address, lines: [[what.charAt(0).toUpperCase() + what.slice(1), money(inv.amount_cents)]], total: money(inv.amount_cents), payUrl: payLink(env, inv) });
-  return { no, attachments: [{ filename: `${no}.pdf`, content: pdf }] };
+  const no = invNo(await invNumber(env, inv)), x = await invExtra(env, inv.id);
+  const pdf = invoicePdf({ no, date: niceDate(inv.created_date), due: 'Due on receipt', billName: c.name, billAddress: c.address, lines: [[what.charAt(0).toUpperCase() + what.slice(1), money(inv.amount_cents)]], total: money(inv.amount_cents), payUrl: payLink(env, inv), corrected: !!x.corrected, note: x.reason });
+  return { no, attachments: [{ filename: `${no}${x.corrected ? '-corrected' : ''}.pdf`, content: pdf }] };
+}
+// the invoice email itself: when it is made, when the amount changes, and when you send it again by hand
+async function sendInvoiceEmail(env, inv, customer, mode = 'new') {
+  const what = label(inv, await refDate(env, inv)), kind = inv.kind, cents = inv.amount_cents;
+  const note = kind === 'origination' ? 'Your signed agreement will be available in your customer portal once payment has cleared.' : kind === 'repair' ? 'Thank you for approving this work.' : 'Your visit report will be available in your customer portal once payment has cleared.';
+  const f = await invoiceFiles(env, inv, customer, what), x = await invExtra(env, inv.id);
+  const thing = kind === 'origination' ? 'agreement' : kind === 'repair' ? 'repair work' : 'visit';
+  const subject = mode === 'corrected' ? `Corrected invoice ${f.no}: ${money(cents)} for your septic ${thing}` : mode === 'resend' ? `Invoice ${f.no}: ${money(cents)} for your septic ${thing}` : `Invoice: ${money(cents)} for your septic ${thing}`;
+  const first = mode === 'corrected' ? `We have corrected your invoice ${f.no} for the ${what}. The amount due is now ${money(cents)}${x.reason ? ` (${x.reason})` : ''}. This replaces the earlier invoice. Payment is due on receipt. A PDF copy is attached.`
+    : mode === 'resend' ? `Here is your invoice ${f.no} for the ${what} again. The amount due is ${money(cents)}. Payment is due on receipt. A PDF copy is attached.`
+    : `Your invoice for the ${what} is ${money(cents)}. Payment is due on receipt. A PDF copy is attached.`;
+  const ok = await billMail(env, customer.email, customer.name, subject, [`Hello ${customer.name},`, '', first, '', `Pay here: ${payLink(env, inv)}`, '', checkLine(f.no), '', note, 'Payment is confirmed about three business days after you pay.', '', 'Overwatch Septic, LLC'].join('\n'), { attachments: f.attachments, cc: await invoiceCopies(env, inv.customer_id || customer.id, customer.email) });
+  if (ok) await env.DB.prepare("INSERT INTO invoice_extra (invoice_id, last_sent_at) VALUES (?, ?) ON CONFLICT(invoice_id) DO UPDATE SET last_sent_at = excluded.last_sent_at").bind(inv.id, new Date().toISOString()).run();
+  return ok;
 }
 export async function createInvoice(env, who, customer, kind, refId, cents, now = new Date()) {
   const iid = id(), date = etDate(now);
   await env.DB.prepare('INSERT INTO invoices (id, customer_id, kind, ref_id, amount_cents, created_at, created_date) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(iid, customer.id, kind, refId, cents, now.toISOString(), date).run();
   await audit(env, who, 'invoice-created', iid, `${customer.name} ${kind} ${money(cents)}`);
-  const inv = { id: iid, kind, created_date: date, amount_cents: cents, ref_id: refId };
-  const what = label(inv, await refDate(env, inv));
-  const note = kind === 'origination' ? 'Your signed agreement will be available in your customer portal once payment has cleared.' : kind === 'repair' ? 'Thank you for approving this work.' : 'Your visit report will be available in your customer portal once payment has cleared.';
-  const f = await invoiceFiles(env, inv, customer, what);
-  const emailed = await billMail(env, customer.email, customer.name, `Invoice: ${money(cents)} for your septic ${kind === 'origination' ? 'agreement' : kind === 'repair' ? 'repair work' : 'visit'}`, [`Hello ${customer.name},`, '', `Your invoice for the ${what} is ${money(cents)}. Payment is due on receipt. A PDF copy is attached.`, '', `Pay here: ${payLink(env, inv)}`, '', checkLine(f.no), '', note, 'Payment is confirmed about three business days after you pay.', '', 'Overwatch Septic, LLC'].join('\n'), { attachments: f.attachments, cc: await invoiceCopies(env, customer.id, customer.email) });
+  const emailed = await sendInvoiceEmail(env, { id: iid, customer_id: customer.id, kind, created_date: date, amount_cents: cents, ref_id: refId }, customer);
   return { id: iid, emailed };
+}
+
+// Change what an unpaid customer invoice asks for. The INV number stays; the pay link, reminders and PDF use the new amount.
+export async function changeInvoiceAmount(env, who, b) {
+  const inv = await env.DB.prepare('SELECT * FROM invoices WHERE id = ?').bind(String(b.id || '')).first();
+  if (!inv) return { error: 'Not found.', status: 404 };
+  if (inv.kind === 'bill') return { error: 'Change this one from its invoice under Invoices to anyone.' };
+  if (inv.status !== 'open') return { error: inv.status === 'paid' ? 'This invoice is already paid.' : 'This invoice was waived.' };
+  if (inv.notice_state !== 'none') return { error: 'A termination notice has gone out for this invoice, and it states the amount. The amount can no longer be changed.' };
+  if (/^Bank payment started/.test(inv.note)) return { error: 'A bank payment is in progress for this invoice. Wait until it clears or fails.' };
+  const cents = toCents(b.amount);
+  if (cents === null || cents < 50) return { error: 'Enter the new amount, at least $0.50.' };
+  if (cents === inv.amount_cents) return { error: 'That is the same amount.' };
+  const reason = clean(b.reason, 160);
+  await env.DB.prepare("UPDATE invoices SET amount_cents = ?, stripe_session = '' WHERE id = ? AND status = 'open'").bind(cents, inv.id).run();
+  await env.DB.prepare("INSERT INTO invoice_extra (invoice_id, reason, corrected) VALUES (?, ?, 1) ON CONFLICT(invoice_id) DO UPDATE SET reason = excluded.reason, corrected = 1").bind(inv.id, reason).run();
+  await audit(env, who, 'invoice-amount', inv.id, `${money(inv.amount_cents)} to ${money(cents)}${reason ? ': ' + reason : ''}`);
+  let emailed = false;
+  if (b.email) { const c = await payer(env, inv); if (c && c.email) emailed = await sendInvoiceEmail(env, { ...inv, amount_cents: cents }, c, 'corrected'); }
+  return { ok: true, amount_cents: cents, emailed };
+}
+// Email the payment request again, with the PDF and anyone copied.
+export async function resendInvoice(env, who, b) {
+  const inv = await env.DB.prepare('SELECT * FROM invoices WHERE id = ?').bind(String(b.id || '')).first();
+  if (!inv) return { error: 'Not found.', status: 404 };
+  if (inv.kind === 'bill') return { error: 'Send this one from its invoice under Invoices to anyone.' };
+  if (inv.status !== 'open') return { error: 'This invoice is not unpaid.' };
+  const c = await payer(env, inv);
+  if (!c || !c.email) return { error: 'This customer has no email address.' };
+  const x = await invExtra(env, inv.id);
+  if (!(await sendInvoiceEmail(env, inv, c, x.corrected ? 'corrected' : 'resend'))) return { error: 'The email could not be sent. Try again in a moment.' };
+  await audit(env, who, 'invoice-resent', inv.id, c.email);
+  return { ok: true, sent_at: new Date().toISOString() };
 }
 
 // Stripe Checkout: a hosted payment page, so card details never reach this site.
@@ -141,6 +186,7 @@ export async function stripeWebhook(request, env, now = new Date()) {
     const inv = await byId(o.client_reference_id || (o.metadata && o.metadata.invoice_id));
     if (inv) {
       if (o.payment_intent) await env.DB.prepare('UPDATE invoices SET stripe_pi = ? WHERE id = ?').bind(String(o.payment_intent), inv.id).run();
+      if (o.payment_status === 'paid' && o.amount_total != null && Number(o.amount_total) !== inv.amount_cents) await alertOwner(env, 'Paid a different amount', `A payment of ${money(Number(o.amount_total))} came in for an invoice that is now ${money(inv.amount_cents)} (the amount was changed after the payment page was opened). It is marked paid; settle the difference with the customer. Invoice ${inv.id}.`);
       if (o.payment_status === 'paid') await markPaid(env, { ...inv, stripe_pi: o.payment_intent || inv.stripe_pi }, 'stripe', now);
       else await env.DB.prepare("UPDATE invoices SET note = 'Bank payment started, not confirmed yet' WHERE id = ?").bind(inv.id).run();
     }

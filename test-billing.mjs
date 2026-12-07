@@ -114,7 +114,22 @@ j = await J(await me()); ok(j.reports.find(x => x.id === rA.id).locked === true 
 ok((await me('/portal/api/reports/' + rA.id + '/pdf')).status === 404, 'locked report PDF refused');
 ok((await adm('/admin/api/report-notify', { id: rA.id })).status === 400, 'admin cannot email a held report');
 ok((await adm('/admin/api/report-finish', { id: rA.id, amount: '250' })).status === 409, 'cannot finish twice');
-await hook('checkout.session.completed', { client_reference_id: rA.fin.invoice, payment_status: 'paid', payment_intent: 'pi_2' });
+// change the amount of an unpaid invoice, and email it again by hand
+{ sent.length = 0; const ch = await J(await adm('/admin/api/invoice-amount', { id: rA.fin.invoice, amount: '275', reason: 'Added second tank inspection', email: true }));
+  ok(ch.ok && ch.amount_cents === 27500 && ch.emailed, 'amount changed and the corrected invoice emailed');
+  const ce = emailsTo('ann@home.com').find(m => /^Corrected invoice INV-\d{5}: \$275\.00/.test(m.subject)), raw = ce && atob(ce.attachments[0].content);
+  ok(ce && ce.cc[0] === 'bob@home.com' && /-corrected\.pdf$/.test(ce.attachments[0].filename) && raw.includes('CORRECTED INVOICE') && raw.includes('$275.00') && raw.includes('Added second tank inspection') && /replaces the earlier invoice/.test(ce.text), 'corrected invoice: PDF marked corrected with the reason, copied person included');
+  const row = (await J(await adm('/admin/api/invoices'))).invoices.find(x => x.id === rA.fin.invoice);
+  ok(row.amount_cents === 27500 && row.corrected && row.amt_reason === 'Added second tank inspection' && row.last_sent_at && row.copies.join() === 'Bob Home', 'invoice list: new amount, reason, last emailed, who is copied');
+  ok((await adm('/admin/api/invoice-amount', { id: rA.fin.invoice, amount: '275' })).status === 400, 'same amount refused');
+  ok((await adm('/admin/api/invoice-amount', { id: rA.fin.invoice, amount: 'abc' })).status === 400, 'bad amount refused');
+  sent.length = 0; const q = await J(await adm('/admin/api/invoice-amount', { id: rA.fin.invoice, amount: '260', email: false })); ok(q.ok && !q.emailed && !emailsTo('ann@home.com').length, 'changed quietly: no email');
+  ok((await adm('/admin/api/invoice-amount', { id: rA.fin.invoice, amount: '250', email: false })).status === 200, 'changed back to $250');
+  sent.length = 0; const rs = await J(await adm('/admin/api/invoice-send', { id: rA.fin.invoice })); const re = emailsTo('ann@home.com')[0];
+  ok(rs.ok && re && /\$250\.00/.test(re.subject) && re.cc[0] === 'bob@home.com' && re.attachments[0].content && /Pay here:/.test(re.text) && /mail a check/.test(re.text), 'Email invoice: sent again with the PDF, check line and copied person'); }
+sent.length = 0; await hook('checkout.session.completed', { client_reference_id: rA.fin.invoice, payment_status: 'paid', payment_intent: 'pi_2', amount_total: 27500 });
+ok(emailsTo('joshua@overwatchseptic.com').some(m => /Paid a different amount/.test(m.subject)), 'paid the old amount after a change: you are told');
+ok((await adm('/admin/api/invoice-amount', { id: rA.fin.invoice, amount: '300' })).status === 400 && (await adm('/admin/api/invoice-send', { id: rA.fin.invoice })).status === 400, 'paid: amount and resend refused');
 sent.length = 0; await hook('charge.refunded', { payment_intent: 'pi_2' });
 ok(emailsTo('joshua@overwatchseptic.com').some(m => /refunded/.test(m.subject)), 'you are alerted to the refund');
 await runDaily(env, new Date(`${addBusinessDays(etDate(), 5)}T16:00:00Z`));
@@ -141,6 +156,7 @@ const rC = await rep('2026-10-22', '250'); sent.length = 0;
 ok((await adm('/admin/api/invoice-waive', { id: rC.fin.invoice })).status === 200, 'waive');
 j = await J(await me()); ok(!j.reports.find(x => x.id === rC.id).locked, 'waived: released at once, no hold');
 ok(emailsTo('eh@chatham.gov').length === 1, 'waived: county copy sent at once');
+ok((await adm('/admin/api/invoice-amount', { id: rC.fin.invoice, amount: '100' })).status === 400, 'waived: amount cannot change');
 const rD = await rep('2026-10-23', '0'); ok(rD.fin.released, 'amount 0 releases immediately');
 
 // the unpaid sequence
@@ -162,6 +178,7 @@ sent.length = 0; ok((await sendNotice(env, 'joshua@overwatchseptic.com', ie, 'no
 ok(emailsTo('ann@home.com').length === 1 && emailsTo('eh@chatham.gov').length === 1, 'owner and county both notified');
 let ine = (await invs()).find(x => x.id === ie); ok(ine.notice_state === 'sent' && ine.term_date === addDays(etDate(at(30)), 30) && ine.tracking === '9407 1000 0000', 'termination date is 30 days out: ' + ine.term_date);
 ok((await adm('/admin/api/invoice-notice', { id: ie })).status === 400, 'cannot send the notice twice');
+ok((await adm('/admin/api/invoice-amount', { id: ie, amount: '100' })).status === 400, 'notice sent: amount cannot change');
 sent.length = 0; await runDaily(env, at(wk(44))); ok(emailsTo('ann@home.com').length === 1, 'weekly reminder while the notice runs');
 sent.length = 0; await runDaily(env, at(60));
 ok((await invs()).find(x => x.id === ie).notice_state === 'final_drafted' && emailsTo('joshua@overwatchseptic.com').some(m => /Final notice ready/.test(m.subject)), 'day 60: final notice drafted for your OK');
