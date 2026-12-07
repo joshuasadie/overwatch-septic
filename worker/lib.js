@@ -17,7 +17,7 @@ export const getCookie = (request, name) => { for (const p of (request.headers.g
 export async function sendMail(env, to, subject, text, replyTo, extra = {}) {
   if (!env.RESEND_API_KEY || !env.MAIL_FROM) return false;
   try {
-    const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' }, body: JSON.stringify({ from: env.MAIL_FROM, to: [to], ...(replyTo ? { reply_to: replyTo } : {}), subject, text, ...(extra.html ? { html: extra.html } : {}), ...(extra.attachments && extra.attachments.length ? { attachments: extra.attachments } : {}) }) });
+    const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' }, body: JSON.stringify({ from: env.MAIL_FROM, to: [to], ...(replyTo ? { reply_to: replyTo } : {}), subject, text, ...(extra.html ? { html: extra.html } : {}), ...(extra.attachments && extra.attachments.length ? { attachments: extra.attachments } : {}), ...(extra.cc && extra.cc.length ? { cc: extra.cc } : {}) }) });
     return r.ok;
   } catch { return false; }
 }
@@ -127,6 +127,10 @@ export const SCHEMA = [
   // people on a customer account (cases are opened in a contact's name)
   "CREATE TABLE IF NOT EXISTS customer_contacts (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'Owner', email TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '', is_primary INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
   'CREATE INDEX IF NOT EXISTS customer_contacts_customer ON customer_contacts (customer_id)',
+  // people on an account who are copied on invoices and reminders
+  'CREATE TABLE IF NOT EXISTS contact_copy (contact_id TEXT PRIMARY KEY, invoices INTEGER NOT NULL DEFAULT 1)',
+  // invoice numbers (INV-) for customer invoices, from the same counter as the invoices you make for anyone
+  'CREATE TABLE IF NOT EXISTS invoice_nums (invoice_id TEXT PRIMARY KEY, num INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS case_contact (case_id TEXT PRIMARY KEY, contact_id TEXT NOT NULL)',
   // a case marked Duplicate points at the case that carries on (same account)
   'CREATE TABLE IF NOT EXISTS case_dup (case_id TEXT PRIMARY KEY, dup_of TEXT NOT NULL)',

@@ -40,9 +40,9 @@ function itemRow(r) { return { ...r, no: itemNo(r.kind, r.num), open: itemOpen(r
 
 // ---- people on a customer account
 export const PERSON_ROLES = ['Owner', 'Co-owner', 'Occupant / tenant', 'Property manager', 'Other'];
-const personRow = p => ({ id: p.id, customer_id: p.customer_id, name: p.name, role: p.role, email: p.email, phone: p.phone, address: p.address, notes: p.notes, primary: !!p.is_primary });
+const personRow = p => ({ id: p.id, customer_id: p.customer_id, name: p.name, role: p.role, email: p.email, phone: p.phone, address: p.address, notes: p.notes, primary: !!p.is_primary, copy_invoices: !!p.copy_invoices });
 export async function peopleOf(env, customerId) {
-  return (await env.DB.prepare('SELECT * FROM customer_contacts WHERE customer_id = ? ORDER BY is_primary DESC, name').bind(customerId).all()).results.map(personRow);
+  return (await env.DB.prepare('SELECT p.*, COALESCE(k.invoices, 0) AS copy_invoices FROM customer_contacts p LEFT JOIN contact_copy k ON k.contact_id = p.id WHERE p.customer_id = ? ORDER BY p.is_primary DESC, p.name').bind(customerId).all()).results.map(personRow);
 }
 export async function addPrimaryContact(env, customerId, f) {
   const now = new Date().toISOString();
@@ -56,7 +56,7 @@ export async function savePerson(env, who, b) {
     if (!cur) return { status: 404, error: 'Not found.' };
     if (await env.DB.prepare('SELECT 1 AS x FROM case_contact WHERE contact_id = ?').bind(cur.id).first()) return { status: 409, error: `${cur.name} is the contact on a case. Change the case's contact first.` };
     if ((await env.DB.prepare('SELECT COUNT(*) AS n FROM customer_contacts WHERE customer_id = ?').bind(cur.customer_id).first()).n <= 1) return { status: 409, error: 'An account needs at least one contact.' };
-    await env.DB.prepare('DELETE FROM customer_contacts WHERE id = ?').bind(cur.id).run();
+    await env.DB.prepare('DELETE FROM customer_contacts WHERE id = ?').bind(cur.id).run(); await env.DB.prepare('DELETE FROM contact_copy WHERE contact_id = ?').bind(cur.id).run();
     if (cur.is_primary) { const p = await primaryOf(env, cur.customer_id); if (p) await env.DB.prepare('UPDATE customer_contacts SET is_primary = 1 WHERE id = ?').bind(p.id).run(); }
     return { ok: true };
   }
@@ -76,6 +76,9 @@ export async function savePerson(env, who, b) {
     pid = id(); cust = c.id;
     await env.DB.prepare('INSERT INTO customer_contacts (id, customer_id, name, role, email, phone, address, notes, is_primary, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)').bind(pid, cust, f.name, f.role, f.email, f.phone, f.address, f.notes, now, now).run();
   }
+  // copied on invoices and reminders (needs an email)
+  if (b.copy_invoices && f.email) await env.DB.prepare('INSERT INTO contact_copy (contact_id, invoices) VALUES (?, 1) ON CONFLICT(contact_id) DO UPDATE SET invoices = 1').bind(pid).run();
+  else await env.DB.prepare('DELETE FROM contact_copy WHERE contact_id = ?').bind(pid).run();
   if (f.primary) await env.DB.batch([env.DB.prepare('UPDATE customer_contacts SET is_primary = 0 WHERE customer_id = ?').bind(cust), env.DB.prepare('UPDATE customer_contacts SET is_primary = 1 WHERE id = ?').bind(pid)]);
   return { ok: true, id: pid };
 }

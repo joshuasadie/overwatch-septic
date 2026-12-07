@@ -40,7 +40,7 @@
   A.casesList = function (d) {
     var L = d.cases || [], P = d.people || [], em = (d.customer.email || '').toLowerCase();
     return '<h3 style="margin:16px 0 4px">Contacts</h3><ul class="list">' + (P.map(function (p) {
-      return '<li><span><b>' + E(p.name) + '</b>' + (p.primary ? ' <span class="cv-prim">Primary</span>' : '') + '<small>' + E([p.role, p.email, p.phone, p.address, p.notes].filter(Boolean).join(' · ')) + (p.email && p.email.toLowerCase() === em ? ' · portal sign-in' : '') + '</small></span><button class="b alt sm2" data-pp="' + p.id + '">Edit</button></li>';
+      return '<li><span><b>' + E(p.name) + '</b>' + (p.primary ? ' <span class="cv-prim">Primary</span>' : '') + '<small>' + E([p.role, p.email, p.phone, p.address, p.notes].filter(Boolean).join(' · ')) + (p.email && p.email.toLowerCase() === em ? ' · portal sign-in' : '') + (p.copy_invoices ? ' · copied on invoices' : '') + '</small></span><button class="b alt sm2" data-pp="' + p.id + '">Edit</button></li>';
     }).join('') || '<li class="mute">None yet.</li>') + '</ul><div class="row" style="margin-top:8px"><button class="b alt" id="ppNew">+ Add contact</button></div><div id="ppBox"></div>' +
       '<h3 style="margin:16px 0 4px">Cases</h3><ul class="list">' + (L.map(function (k) {
       return '<li class="pickcase" data-case="' + k.id + '" style="cursor:pointer"><span><span class="cno">' + E(k.no) + '</span> <b>' + E(k.title) + '</b><small>' + E(k.type) + (k.contact ? ' · Contact: ' + E(k.contact) : '') + (k.dup_of_no ? ' · duplicate of ' + E(k.dup_of_no) : '') + (k.due_date && !closed(k.status) ? ' · due ' + E(OW.date(k.due_date)) : '') + (k.open_items.length ? ' · ' + E(k.open_items.join(', ')) + ' open' : '') + '</small></span>' + pill(k.status) + '</li>';
@@ -54,13 +54,14 @@
       '<label for="pp_addr">Address <span class="mute" style="font-weight:400">(optional; blank uses the account address)</span></label><input id="pp_addr" maxlength="200" value="' + E(p.address || '') + '">' +
       '<label for="pp_notes">Notes</label><input id="pp_notes" maxlength="1000" value="' + E(p.notes || '') + '">' +
       '<label class="cv-chk" style="margin-top:8px"><input type="checkbox" id="pp_prim"' + (p.primary ? ' checked' : '') + '> Primary contact (new cases default to this person)</label>' +
+      '<label class="cv-chk"><input type="checkbox" id="pp_copy"' + (p.copy_invoices ? ' checked' : '') + '> Copy on invoices and reminders (needs an email)</label>' +
       '<div class="row" style="margin-top:10px"><button class="b" type="submit">Save contact</button><button class="b alt" type="button" id="ppX">Cancel</button>' + (p.id && !p.primary ? '<button class="b danger" type="button" id="ppDel">Remove</button>' : '') + '</div><div class="msg" id="ppm" role="status"></div></form>';
     $('pp_name').focus();
     $('ppX').onclick = function () { box.innerHTML = ''; };
     if ($('ppDel')) $('ppDel').onclick = function () { if (!confirm('Remove ' + p.name + '?')) return; OW.api('/admin/api/customer-contact', { id: p.id, remove: true }).then(function (j) { if (!j.ok) return msg('ppm', j.error, true); OW.toast('Contact removed.'); A.refresh(); }); };
     $('ppf').onsubmit = function (e) {
       e.preventDefault();
-      OW.api('/admin/api/customer-contact', { id: p.id || undefined, customer_id: A.S.d.customer.id, name: $('pp_name').value, role: $('pp_role').value, email: $('pp_email').value, phone: $('pp_phone').value, address: $('pp_addr').value, notes: $('pp_notes').value, primary: $('pp_prim').checked }).then(function (j) {
+      OW.api('/admin/api/customer-contact', { id: p.id || undefined, customer_id: A.S.d.customer.id, name: $('pp_name').value, role: $('pp_role').value, email: $('pp_email').value, phone: $('pp_phone').value, address: $('pp_addr').value, notes: $('pp_notes').value, primary: $('pp_prim').checked, copy_invoices: $('pp_copy').checked }).then(function (j) {
         if (!j.ok) return msg('ppm', j.error, true);
         OW.toast('Contact saved.'); box.innerHTML = '';
         OW.api('/admin/api/customer/' + A.S.d.customer.id).then(function (x) { if (x.ok) { A.S.d.people = x.people; if (after) after(j.id); else A.refresh(); } });
