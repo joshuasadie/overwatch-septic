@@ -1,6 +1,6 @@
 // Invoices to anyone (INV-00101…): seeds, drafts, send with PDF, pay link, reminders, paid, void.
 import { DatabaseSync } from 'node:sqlite';
-import { runDaily } from "./worker/billing.js";
+import { runDaily, etDate } from "./worker/billing.js";
 import worker from './worker/index.js';
 const sql = new DatabaseSync(':memory:');
 const mk = (q, args = []) => ({ bind: (...a) => mk(q, a), all: async () => ({ results: sql.prepare(q).all(...args) }), first: async () => sql.prepare(q).get(...args) ?? null, run: async () => { const r = sql.prepare(q).run(...args); return { meta: { changes: Number(r.changes) } }; } });
@@ -71,12 +71,13 @@ sent.length = 0; r = await J(await adm('/admin/api/bill-send', { id: draft.id, p
 ok(r.ok && sent.filter(x => x.to[0] === 'jackharman53@gmail.com').length === 1, 'resend emails it again');
 // daily: reminder at 15 days, alert when past due, never the county
 const sentAt = new Date(inv.created_at), day = n => new Date(sentAt.getTime() + n * 864e5);
+const wd = n => { while ([0, 6].includes(new Date(etDate(day(n)) + 'T12:00:00Z').getUTCDay())) n++; return n; }; // reminders go on weekdays only
 sql.exec("DELETE FROM reports WHERE id = 'a7c3e9d1f2b4a6c8e0d2'"); // the one-time WBT report seed is not part of this test
 sent.length = 0; await runDaily(env, day(5));
 ok(!sent.some(x => x.to[0] === 'jackharman53@gmail.com'), 'no reminder in the first two weeks');
-await runDaily(env, day(15));
-ok(sent.filter(x => x.to[0] === 'jackharman53@gmail.com' && x.subject.startsWith('Reminder: invoice INV-00101')).length === 1, 'one reminder at 15 days');
-sent.length = 0; await runDaily(env, day(16)); await runDaily(env, day(25));
+await runDaily(env, day(wd(15)));
+ok(sent.filter(x => x.to[0] === 'jackharman53@gmail.com' && x.subject.startsWith('Reminder: invoice INV-00101')).length === 1, 'one reminder at 15 days (the next weekday if a weekend)');
+sent.length = 0; await runDaily(env, day(wd(15) + 1)); await runDaily(env, day(25));
 ok(!sent.length, 'only one reminder');
 await runDaily(env, day(31));
 ok(sent.length === 1 && sent[0].to[0] === 'joshua@overwatchseptic.com' && sent[0].subject.includes('INV-00101 past due'), 'past due: only you are told');

@@ -294,6 +294,8 @@ export async function runDaily(env, now = new Date()) {
   for (const inv of due) if (await releaseInvoice(env, inv, 'automatic', now)) acted++;
   // 2. the unpaid sequence
   const open = (await env.DB.prepare("SELECT * FROM invoices WHERE status = 'open' AND paused = 0").all()).results, saved = await getEmails(env);
+  // reminders go out on weekdays only; one due on a weekend waits for Monday
+  const weekend = [0, 6].includes(new Date(today + 'T12:00:00Z').getUTCDay());
   for (const inv of open) {
     const age = daysBetween(inv.created_date, today), c = await payer(env, inv);
     if (!c) continue;
@@ -301,21 +303,21 @@ export async function runDaily(env, now = new Date()) {
       // Invoices to anyone: never a notice to the county. One reminder at 15 days (unless turned off), and tell Josh once it is past due.
       const bl = await env.DB.prepare('SELECT * FROM bills WHERE invoice_id = ?').bind(inv.id).first(); if (!bl) continue;
       if (inv.notice_state === 'none' && bl.due_date && today > bl.due_date) { await env.DB.prepare("UPDATE invoices SET notice_state = 'alerted' WHERE id = ?").bind(inv.id).run(); await alertOwner(env, `Invoice ${invNo(bl.num)} past due`, `${bl.bill_name}'s ${money(inv.amount_cents)} invoice ${invNo(bl.num)}${bl.job ? ' (' + bl.job + ')' : ''} was due ${niceDate(bl.due_date)} and is unpaid. Nothing goes to the county for this kind of invoice. Follow up with them.`); acted++; }
-      else if (inv.notice_state === 'none' && age >= cfg(saved, 'bill_remind').days && !inv.d15_sent) { if (bl.reminders !== 'none' && cfg(saved, 'bill_remind').on) await mailBill(env, bl, 'reminder', ''); await env.DB.prepare('UPDATE invoices SET d15_sent = 1, last_reminder_date = ? WHERE id = ?').bind(today, inv.id).run(); acted++; }
+      else if (!weekend && inv.notice_state === 'none' && age >= cfg(saved, 'bill_remind').days && !inv.d15_sent) { if (bl.reminders !== 'none' && cfg(saved, 'bill_remind').on) await mailBill(env, bl, 'reminder', ''); await env.DB.prepare('UPDATE invoices SET d15_sent = 1, last_reminder_date = ? WHERE id = ?').bind(today, inv.id).run(); acted++; }
       continue;
     }
     const what = label(inv, await refDate(env, inv)), link = payLink(env, inv), amt = money(inv.amount_cents);
     const V = { name: c.name, amount: amt, what, 'pay link': link, 'notice date': niceDate(addDays(inv.created_date, 30)), 'after payment': inv.kind === 'origination' ? 'Your signed agreement is available after payment clears.' : inv.kind === 'repair' ? '' : 'Your visit report is available after payment clears.', 'end date': inv.term_date ? niceDate(inv.term_date) : '' };
-    const remind = async (k, set) => { const f = await invoiceFiles(env, inv, c, what); V['pay by check'] = checkLine(f.no); V['invoice number'] = f.no; const m = render(saved, k, V); if (m) await billMail(env, c.email, c.name, m.subject, m.text, { attachments: f.attachments, cc: await invoiceCopies(env, inv.customer_id, c.email) }); await env.DB.prepare(`UPDATE invoices SET ${set}, last_reminder_date = ? WHERE id = ?`).bind(today, inv.id).run(); acted++; };
+    const remind = async (k, set) => { if (weekend) return; const f = await invoiceFiles(env, inv, c, what); V['pay by check'] = checkLine(f.no); V['invoice number'] = f.no; const m = render(saved, k, V); if (m) await billMail(env, c.email, c.name, m.subject, m.text, { attachments: f.attachments, cc: await invoiceCopies(env, inv.customer_id, c.email) }); await env.DB.prepare(`UPDATE invoices SET ${set}, last_reminder_date = ? WHERE id = ?`).bind(today, inv.id).run(); acted++; };
     if (inv.kind === 'repair') {
       // Repair invoices are not agreement fees: no termination notice. Remind, and tell Josh at 30 days.
       if (inv.notice_state === 'none' && age >= 30) { await env.DB.prepare("UPDATE invoices SET notice_state = 'alerted' WHERE id = ?").bind(inv.id).run(); await alertOwner(env, 'Repair invoice unpaid 30 days', `${c.name}'s ${amt} invoice for the ${what} is unpaid 30 days. No notice goes to the county for repair work. Follow up with the customer.`); acted++; }
       else if (inv.notice_state === 'none' && age >= 15 && !inv.d15_sent) await remind('inv_15_repair', 'd15_sent = 1');
-      else if (inv.notice_state === 'none' && age >= 2 && age <= 8 && inv.last_reminder_date !== today && inv.reminders < 7) await remind('inv_daily', 'reminders = reminders + 1');
+      else if (inv.notice_state === 'none' && age >= 2 && age <= 12 && inv.last_reminder_date !== today && inv.reminders < 7) await remind('inv_daily', 'reminders = reminders + 1');
     } else if (inv.notice_state === 'none') {
       if (age >= 30) { await env.DB.prepare("UPDATE invoices SET notice_state = 'drafted' WHERE id = ?").bind(inv.id).run(); await alertOwner(env, 'Notice ready for your OK', `${c.name}'s ${amt} invoice is unpaid 30 days. The notice of intent to terminate is drafted for the owner and the county. Review and send it in the admin portal. Your agreement requires written notice by certified mail, so print the letter and mail it too.`); acted++; }
       else if (age >= 15 && !inv.d15_sent) await remind('inv_15', 'd15_sent = 1');
-      else if (age >= 2 && age <= 8 && inv.last_reminder_date !== today && inv.reminders < 7) await remind('inv_daily', 'reminders = reminders + 1');
+      else if (age >= 2 && age <= 12 && inv.last_reminder_date !== today && inv.reminders < 7) await remind('inv_daily', 'reminders = reminders + 1');
     } else if (inv.notice_state === 'sent') {
       if (inv.term_date && today >= inv.term_date) { await env.DB.prepare("UPDATE invoices SET notice_state = 'final_drafted' WHERE id = ?").bind(inv.id).run(); await alertOwner(env, 'Final notice ready for your OK', `${c.name}'s agreement reaches its termination date (${niceDate(inv.term_date)}) unpaid. Review and send the final notice in the admin portal. Sending it cancels the agreement and tells the county.`); acted++; }
       else if (inv.last_reminder_date !== today && daysBetween(inv.last_reminder_date || inv.notice_sent_at.slice(0, 10), today) >= 7) await remind('inv_notice', 'reminders = reminders');
