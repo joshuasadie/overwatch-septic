@@ -5,6 +5,7 @@ import { operatorOf, systemInfo, createInspection, saveSystem, attachInspections
 import { createContract, previewContract, resendContract, voidContract, countersign, publicView, signedSendInfo, sendSigned } from './contracts.js';
 import { listVisits, scheduleVisit, changeVisit, cancelVisit, previewEmail } from './visits.js';
 import { listEmails, saveEmail } from './emails.js';
+import { mapData, setPin } from './map.js';
 import { listTime, saveTime, deleteTime, billTime, getRates, setRates } from './time.js';
 import { listViewers, saveViewer, deleteViewer, viewerLog } from './viewers.js';
 import { listBills, getBill, saveBill, sendBill, voidBill, invNo } from './bills.js';
@@ -77,6 +78,8 @@ export async function adminApi(request, env, path) {
   }
 
   if (path === '/admin/api/config' && method === 'GET') return reply({ ok: true, me: email, operator: operatorOf(env), readings: READINGS, stripe: !!(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET), defaults: (env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET) ? { origination: '100', visit: '250' } : { origination: '0', visit: '0' } });
+  if (path === '/admin/api/map' && method === 'GET') return reply(await mapData(env));
+  if (path === '/admin/api/map-pin' && method === 'POST') { const j = await readJson(request); if (j.res) return j.res; return out(await setPin(env, j.body)); }
   if (path === '/admin/api/customers' && method === 'GET') {
     const rows = (await env.DB.prepare('SELECT * FROM customers ORDER BY name COLLATE NOCASE').all()).results;
     const cs = (await env.DB.prepare('SELECT customer_id, status, created_at FROM contracts WHERE status != ? ORDER BY created_at').bind('void').all()).results;
@@ -141,7 +144,7 @@ export async function adminApi(request, env, path) {
     await env.DB.prepare('DELETE FROM estimate_view WHERE estimate_id IN (SELECT id FROM estimates WHERE customer_id = ?)').bind(cid).run();
     await env.DB.prepare('DELETE FROM estimates WHERE customer_id = ?').bind(cid).run();
     await env.DB.prepare('DELETE FROM viewer_systems WHERE customer_id = ?').bind(cid).run();
-    await env.DB.batch([env.DB.prepare('DELETE FROM client_saves WHERE report_id IN (SELECT id FROM reports WHERE customer_id = ?)').bind(cid), env.DB.prepare('DELETE FROM meter_readings WHERE customer_id = ?').bind(cid), env.DB.prepare('DELETE FROM inspections WHERE report_id IN (SELECT id FROM reports WHERE customer_id = ?)').bind(cid), env.DB.prepare('DELETE FROM systems WHERE customer_id = ?').bind(cid), env.DB.prepare('DELETE FROM report_state WHERE report_id IN (SELECT id FROM reports WHERE customer_id = ?)').bind(cid), env.DB.prepare('DELETE FROM invoices WHERE customer_id = ?').bind(cid), env.DB.prepare('DELETE FROM reports WHERE customer_id = ?').bind(cid), env.DB.prepare('DELETE FROM contracts WHERE customer_id = ?').bind(cid), env.DB.prepare('DELETE FROM sessions WHERE customer_id = ?').bind(cid), env.DB.prepare('DELETE FROM login_tokens WHERE customer_id = ?').bind(cid), env.DB.prepare('DELETE FROM test_customers WHERE customer_id = ?').bind(cid), env.DB.prepare('DELETE FROM customers WHERE id = ?').bind(cid), audit(env, email, isTest ? 'test-customer-deleted' : 'customer-deleted', cid, c.name)]);
+    await env.DB.batch([env.DB.prepare('DELETE FROM customer_geo WHERE customer_id = ?').bind(cid), env.DB.prepare('DELETE FROM client_saves WHERE report_id IN (SELECT id FROM reports WHERE customer_id = ?)').bind(cid), env.DB.prepare('DELETE FROM meter_readings WHERE customer_id = ?').bind(cid), env.DB.prepare('DELETE FROM inspections WHERE report_id IN (SELECT id FROM reports WHERE customer_id = ?)').bind(cid), env.DB.prepare('DELETE FROM systems WHERE customer_id = ?').bind(cid), env.DB.prepare('DELETE FROM report_state WHERE report_id IN (SELECT id FROM reports WHERE customer_id = ?)').bind(cid), env.DB.prepare('DELETE FROM invoices WHERE customer_id = ?').bind(cid), env.DB.prepare('DELETE FROM reports WHERE customer_id = ?').bind(cid), env.DB.prepare('DELETE FROM contracts WHERE customer_id = ?').bind(cid), env.DB.prepare('DELETE FROM sessions WHERE customer_id = ?').bind(cid), env.DB.prepare('DELETE FROM login_tokens WHERE customer_id = ?').bind(cid), env.DB.prepare('DELETE FROM test_customers WHERE customer_id = ?').bind(cid), env.DB.prepare('DELETE FROM customers WHERE id = ?').bind(cid), audit(env, email, isTest ? 'test-customer-deleted' : 'customer-deleted', cid, c.name)]);
     return reply({ ok: true });
   }
 
