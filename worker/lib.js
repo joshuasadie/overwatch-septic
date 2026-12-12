@@ -131,6 +131,7 @@ export const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS contact_copy (contact_id TEXT PRIMARY KEY, invoices INTEGER NOT NULL DEFAULT 1)',
   // invoice numbers (INV-) for customer invoices, from the same counter as the invoices you make for anyone
   "CREATE TABLE IF NOT EXISTS invoice_extra (invoice_id TEXT PRIMARY KEY, reason TEXT NOT NULL DEFAULT '', corrected INTEGER NOT NULL DEFAULT 0, last_sent_at TEXT NOT NULL DEFAULT '')",
+  'CREATE TABLE IF NOT EXISTS customer_geo (customer_id TEXT PRIMARY KEY, address TEXT NOT NULL, lat REAL, lng REAL, source TEXT NOT NULL, updated_at TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS invoice_nums (invoice_id TEXT PRIMARY KEY, num INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS case_contact (case_id TEXT PRIMARY KEY, contact_id TEXT NOT NULL)',
   // a case marked Duplicate points at the case that carries on (same account)

@@ -111,3 +111,14 @@ table.lat td input{min-width:62px;padding:6px 7px}.x{border:0;background:transpa
 .esw{display:inline-block;width:40px;height:24px;border-radius:99px;background:var(--good);position:relative;flex:none;border:0;padding:0;cursor:pointer}.esw:after{content:"";position:absolute;right:3px;top:3px;width:18px;height:18px;border-radius:50%;background:var(--paper)}.esw.off{background:var(--line)}.esw.off:after{right:auto;left:3px}
 .emg{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin:12px 0 2px}.emi{cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:nowrap}.emi>span:first-child{flex:1;min-width:0}.emchip{background:color-mix(in srgb,var(--c2) 12%,var(--paper));color:var(--c2);border:1px solid color-mix(in srgb,var(--c2) 30%,transparent);border-radius:6px;padding:3px 8px;font-size:13px;font-weight:600;cursor:pointer}
 .empv{background:var(--in);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-top:10px;font-family:Arial,sans-serif}
+
+/* admin map */
+.mgrid{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;align-items:start}
+@media (max-width:860px){.mgrid{grid-template-columns:1fr}}
+#mapEl{height:min(62vh,560px);min-height:340px;border-radius:10px;border:1px solid var(--line);z-index:0}
+.mleg{gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 8px}.mchip{font-size:12.5px;border:1px solid var(--line);border-radius:99px;padding:2px 10px;display:inline-flex;gap:6px;align-items:center}
+.mchip i,.mrow i{width:10px;height:10px;border-radius:50%;display:inline-block;flex:0 0 10px}
+.mrl li{align-items:center}.mrow{display:flex;gap:8px;align-items:center;font-weight:400;margin:0;cursor:pointer;flex:1;min-width:0}.mrow input{width:auto;min-height:0;margin:0}.mrow span{min-width:0}.mrow small{display:block}
+.owpin{background:none;border:0}.mpop{font:14px/1.4 Barlow,system-ui,sans-serif;color:#241e17}.mpop small{color:#51463a}.mst{font-weight:600;font-size:13px}
+.mpop .b{background:#241e17;color:#fff;border-color:#241e17}.mpop .b.alt{background:#fff;color:#241e17;border-color:#241e17}
+a.b.dis{opacity:.45;cursor:not-allowed}
